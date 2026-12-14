@@ -489,25 +489,17 @@
                 <q-item-section side class="text-weight-bold">{{ fmt1(detailSel.p.avg) }} m/s</q-item-section>
               </q-item>
               <q-item>
-                <q-item-section avatar><q-icon name="storm" :color="stateColor(detailSel.gustState)" /></q-item-section>
+                <q-item-section avatar><q-icon name="storm" :color="detailSel.gustModel ? stateColor(detailSel.gustState) : 'grey-5'" /></q-item-section>
                 <q-item-section>
-                  <q-item-label>
-                    Poryw
-                    <q-badge v-if="!detailSel.gustModel" outline color="amber-9" label="szacunek" class="q-ml-xs" />
-                  </q-item-label>
+                  <q-item-label>Poryw</q-item-label>
                   <q-item-label caption>
                     <template v-if="detailSel.gustModel">dane modelu · najsilniejszy podmuch {{ prevHour(slotDetail.time) }}–{{ slotDetail.time }}</template>
-                    <template v-else>wiatr na {{ detailSel.z }} m + nadwyżka porywu z 10 m ({{ fmt1(detailSel.gustExcess) }} m/s)</template>
+                    <template v-else>model podaje porywy tylko dla 10 m — na tej wysokości brak danych</template>
                   </q-item-label>
                 </q-item-section>
-                <q-item-section side class="text-weight-bold">
-                  {{ detailSel.gust != null ? `${detailSel.gust > 0 && !detailSel.gustModel ? '~' : ''}${fmt1(detailSel.gust)} m/s` : '—' }}
+                <q-item-section side :class="{ 'text-weight-bold': detailSel.gustModel }">
+                  {{ detailSel.gustModel && detailSel.gust != null ? `${fmt1(detailSel.gust)} m/s` : '—' }}
                 </q-item-section>
-                <q-tooltip v-if="!detailSel.gustModel" max-width="300px">
-                  Modele podają porywy tylko na wysokości 10 m. Na tej wysokości poryw szacujemy jako wiatr
-                  na {{ detailSel.z }} m powiększony o nadwyżkę porywu nad wiatrem średnim zmierzoną na 10 m
-                  (w warstwie przyziemnej siła turbulencji zmienia się z wysokością niewiele). To szacunek, nie dane modelu.
-                </q-tooltip>
               </q-item>
               <q-item>
                 <q-item-section avatar><q-icon name="device_thermostat" color="deep-orange-5" /></q-item-section>
@@ -1502,16 +1494,13 @@ const detailSel = computed(() => {
   const p = r.profileByHour?.[d.time]?.[zi]
   if (!p) return null
   const cell = d.cells[zi]
-  const ws10 = d.cells[0].s
-  // Nadwyżka porywu nad wiatrem średnim na 10 m (dane modelu). Na wyższych poziomach
-  // poryw = wiatr na wysokości + ta nadwyżka (turbulencja w warstwie przyziemnej ~stała z wysokością).
-  const gustExcess = d.gust != null && ws10 != null ? Math.max(0, d.gust - ws10) : null
+  // Porywy pokazujemy wyłącznie tam, gdzie podaje je model (10 m) — bez szacowania wyżej.
   const gustModel = zi === 0
-  const gust = cell.s == null ? null : gustModel ? d.gust : gustExcess != null ? cell.s + gustExcess : null
+  const gust = gustModel ? d.gust : null
   const gustState = gust == null ? 'none' : gust > r.tierGust ? 'over' : gust > r.tierGust * 0.8 ? 'near' : 'ok'
   const inCloud = d.cloudBase != null && z >= d.cloudBase
   const icing = FREEZING_PRECIP.includes(d.code) || (cell.t != null && cell.t <= ICING_TEMP && (inCloud || d.pr > 0))
-  return { z, p, cell, gust, gustModel, gustExcess, gustState, inCloud, icing }
+  return { z, p, cell, gust, gustModel, gustState, inCloud, icing }
 })
 
 function showHourProfile (time) {
