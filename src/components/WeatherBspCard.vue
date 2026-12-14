@@ -100,10 +100,31 @@
       </q-banner>
 
       <!-- Profil pionowy -->
-      <div class="row items-end justify-between q-mb-xs">
-        <div>
-          <div class="text-subtitle1 text-weight-bold">Profil pionowy {{ hourFrom }}:00–{{ hourTo }}:00</div>
-          <div class="text-caption sig-muted">Wysokość nad terenem (m AGL), od góry jak na wysokościomierzu.</div>
+      <div class="row items-end q-col-gutter-sm q-mb-sm">
+        <div class="col-12 col-sm">
+          <div class="text-subtitle1 text-weight-bold">
+            Profil pionowy — {{ profileHour ? `godz. ${profileHour}` : `całe okno ${hourFrom}:00–${hourTo}:00` }}
+          </div>
+          <div class="text-caption sig-muted">
+            Wysokość nad terenem (m AGL), od góry jak na wysokościomierzu.
+            {{ profileHour ? `Wartości o ${profileHour}.` : 'Średnia i maksimum z całego okna; w nawiasie godzina maksimum.' }}
+          </div>
+        </div>
+        <div class="col-12 col-sm-auto row items-center no-wrap">
+          <q-btn
+            flat round dense icon="chevron_left" color="primary" :disable="!canStepHour(-1)"
+            aria-label="Poprzednia godzina" @click="stepHour(-1)"
+          />
+          <q-select
+            v-model="profileHour" :options="profileHourOptions" emit-value map-options
+            outlined dense options-dense label="Pokaż profil dla" style="min-width: 190px"
+          >
+            <template #prepend><q-icon name="schedule" /></template>
+          </q-select>
+          <q-btn
+            flat round dense icon="chevron_right" color="primary" :disable="!canStepHour(1)"
+            aria-label="Następna godzina" @click="stepHour(1)"
+          />
         </div>
       </div>
 
@@ -119,7 +140,8 @@
             <li><b>Uskok wiatru</b> — największa w oknie zmiana wektora wiatru w warstwie między sąsiednimi natywnymi poziomami modelu, w <b>m/s</b>. ≥ {{ SHEAR_WARN }} m/s = umiarkowany, ≥ {{ SHEAR_STRONG }} m/s = silny (progi praktyczne dla małych BSP). <b>Skręt</b> = zmiana kierunku w tej warstwie, w stopniach.</li>
             <li><b>Chmury / mgła</b> — szacunek: podstawa chmur ≈ 125 m × (T − Td) przy gruncie (formuła Espy'ego), liczony tylko gdy zachmurzenie niskie ≥ {{ LOW_CLOUD_MIN }}%. Oznacza ryzyko utraty VLOS.</li>
             <li><b>Oblodzenie</b> — temperatura na wysokości ≤ +1 °C i jednocześnie chmura (szacunek), opad lub marznący opad.</li>
-            <li><b>Porywy</b> — modele podają je <b>tylko dla 10 m</b>. Na wyższych poziomach porywy są zwykle silniejsze — nie są szacowane.</li>
+            <li><b>Poryw</b> — najsilniejszy krótki (kilkusekundowy) podmuch w ciągu <b>poprzedzającej godziny</b>, w m/s. Modele liczą go <b>tylko na wysokości 10 m nad gruntem</b>. Wyżej porywy są zwykle silniejsze — nie są szacowane.</li>
+            <li><b>Krok czasowy</b> — dane są <b>godzinowe</b>. Wiatr i temperatura = wartość o pełnej godzinie; poryw i opad = maksimum/suma z godziny poprzedzającej. Modele obejmujące Polskę nie podają danych 10–20-minutowych (dane 15-min są liczone tylko dla Francji i Niemiec).</li>
           </ul>
           <q-separator class="q-my-sm" />
           <div class="text-weight-medium q-mb-xs">Skąd są wartości</div>
@@ -157,7 +179,8 @@
             <template v-if="row.avg != null">
               <q-item-label class="row items-center q-gutter-x-sm">
                 <span class="text-subtitle1 text-weight-bold">{{ fmt1(row.avg) }} m/s</span>
-                <span class="sig-muted">śr. · maks. <b>{{ fmt1(row.max) }} m/s</b> ({{ row.maxTime }})</span>
+                <span v-if="profileHour" class="sig-muted">o {{ profileHour }}</span>
+                <span v-else class="sig-muted">śr. · maks. <b>{{ fmt1(row.max) }} m/s</b> (o {{ row.maxTime }})</span>
               </q-item-label>
               <q-item-label class="row items-center q-gutter-x-md q-mt-xs">
                 <span class="row items-center no-wrap">
@@ -167,22 +190,22 @@
                   />
                   z <b class="q-mx-xs">{{ row.dir }}</b>
                   <span v-if="row.dirDeg != null" class="sig-muted">({{ row.dirDeg }}°)</span>
-                  <q-tooltip>Kierunek, z którego wieje (średnia wektorowa w oknie). Strzałka pokazuje, dokąd wieje.</q-tooltip>
+                  <q-tooltip>Kierunek, z którego wieje{{ profileHour ? '' : ' (średnia wektorowa w oknie)' }}. Strzałka pokazuje, dokąd wieje.</q-tooltip>
                 </span>
                 <span v-if="row.tempAvg != null" class="row items-center no-wrap">
                   <q-icon name="device_thermostat" size="18px" color="deep-orange-5" class="q-mr-xs" />
                   <b>{{ fmt1(row.tempAvg) }} °C</b>
-                  <span class="sig-muted q-ml-xs">({{ fmt1(row.tempMin) }}…{{ fmt1(row.tempMax) }})</span>
+                  <span v-if="!profileHour" class="sig-muted q-ml-xs">({{ fmt1(row.tempMin) }}…{{ fmt1(row.tempMax) }})</span>
                 </span>
                 <span v-if="row.lapse != null" class="row items-center no-wrap sig-muted">
                   <q-icon name="trending_up" size="18px" class="q-mr-xs" />
                   {{ fmtSigned(row.lapse) }} °C/100 m
-                  <q-tooltip>Średni gradient temperatury w warstwie {{ row.tempLayer }} m. Wartość dodatnia = cieplej wyżej (inwersja).</q-tooltip>
+                  <q-tooltip>{{ profileHour ? 'Gradient' : 'Średni gradient' }} temperatury w warstwie {{ row.tempLayer }} m. Wartość dodatnia = cieplej wyżej (inwersja).</q-tooltip>
                 </span>
               </q-item-label>
               <q-item-label v-if="row.src.kind === 'interp'" caption class="q-mt-xs">
-                Sąsiednie poziomy modelu: {{ row.src.lo }} m maks. {{ fmt1(row.neighbourMax.lo) }} m/s ·
-                {{ row.src.hi }} m maks. {{ fmt1(row.neighbourMax.hi) }} m/s
+                Sąsiednie poziomy modelu: {{ row.src.lo }} m {{ profileHour ? '' : 'maks. ' }}{{ fmt1(row.neighbourMax.lo) }} m/s ·
+                {{ row.src.hi }} m {{ profileHour ? '' : 'maks. ' }}{{ fmt1(row.neighbourMax.hi) }} m/s
               </q-item-label>
             </template>
             <q-item-label v-else class="sig-muted">
@@ -221,7 +244,7 @@
               <span class="pct-label">{{ row.pct }}%</span>
             </q-circular-progress>
             <q-tooltip v-if="row.max != null">
-              Maks. wiatr {{ fmt1(row.max) }} m/s = {{ row.pct }}% limitu {{ fmt1(result.tierWind) }} m/s
+              {{ profileHour ? `Wiatr o ${profileHour}` : 'Maks. wiatr w oknie' }} {{ fmt1(row.max) }} m/s = {{ row.pct }}% limitu {{ fmt1(result.tierWind) }} m/s
             </q-tooltip>
             <q-badge v-if="row.max != null" class="q-mt-xs" :color="stateColor(row.state)" :label="stateLabel(row.state)" />
           </q-item-section>
@@ -237,7 +260,7 @@
                 <q-avatar :color="stateColor(result.gust.state)" text-color="white" icon="air" />
               </q-item-section>
               <q-item-section>
-                <q-item-label caption>Porywy na 10 m AGL — maksimum w oknie</q-item-label>
+                <q-item-label caption>Najsilniejszy poryw w oknie (wys. 10 m AGL)</q-item-label>
                 <q-item-label class="text-h6 text-weight-bold">{{ fmt1(result.gust.max) }} m/s</q-item-label>
                 <q-item-label caption>
                   limit {{ fmt1(result.tierGust) }} m/s<template v-if="result.gust.time"> · najsilniejszy o {{ result.gust.time }}</template>
@@ -270,7 +293,7 @@
       <!-- Siatka godzina × wysokość -->
       <div class="text-subtitle1 text-weight-bold">Wiatr godzina po godzinie</div>
       <div class="text-caption sig-muted q-mb-xs">
-        Wartości w <b>m/s</b>, strzałka = dokąd wieje. Tło: <span class="legend-warn">bursztyn</span> &gt; 80% limitu,
+        Wartości w <b>m/s</b> o pełnej godzinie (poryw = maks. z poprzedzającej godziny), strzałka = dokąd wieje. Tło: <span class="legend-warn">bursztyn</span> &gt; 80% limitu,
         <span class="legend-no">czerwone</span> &gt; limit. Kolumny pochylone (<i>kursywa</i>) = interpolacja,
         „—” = brak danych modelu. Kliknij wiersz, aby zobaczyć szczegóły.
       </div>
@@ -281,7 +304,7 @@
             <th v-for="(z, zi) in DISPLAY_HEIGHTS" :key="z" :class="{ 'th-interp': result.srcByHeight[zi].kind !== 'native' }">
               {{ z }} m
             </th>
-            <th>Poryw 10 m</th>
+            <th>Poryw<div class="th-sub">wys. 10 m</div></th>
             <th>Pogoda</th>
           </tr>
         </thead>
@@ -367,6 +390,12 @@
           <q-btn icon="close" flat round dense v-close-popup />
         </q-card-section>
         <q-card-section class="q-pt-none">
+          <q-btn
+            outline dense no-caps color="primary" icon="vertical_align_top" class="q-mb-sm"
+            :label="`Pokaż profil dla ${slotDetail.time}`"
+            @click="showHourProfile(slotDetail.time)"
+          />
+          <div class="text-caption sig-muted q-mb-xs">Wiatr i temperatura — wartości o {{ slotDetail.time }}.</div>
           <q-markup-table flat dense bordered>
             <thead>
               <tr><th class="text-left">Wys.</th><th>Wiatr [m/s]</th><th>Skąd</th><th>Temp. [°C]</th><th>Źródło</th></tr>
@@ -382,8 +411,14 @@
             </tbody>
           </q-markup-table>
           <q-list dense class="q-mt-sm">
-            <q-item><q-item-section>Poryw 10 m</q-item-section><q-item-section side>{{ fmt1(slotDetail.gust) }} m/s</q-item-section></q-item>
-            <q-item><q-item-section>Opad</q-item-section><q-item-section side>{{ fmt1(slotDetail.pr) }} mm</q-item-section></q-item>
+            <q-item>
+              <q-item-section>
+                <q-item-label>Poryw (wys. 10 m AGL)</q-item-label>
+                <q-item-label caption>najsilniejszy podmuch {{ prevHour(slotDetail.time) }}–{{ slotDetail.time }}</q-item-label>
+              </q-item-section>
+              <q-item-section side>{{ fmt1(slotDetail.gust) }} m/s</q-item-section>
+            </q-item>
+            <q-item><q-item-section><q-item-label>Opad</q-item-label><q-item-label caption>suma {{ prevHour(slotDetail.time) }}–{{ slotDetail.time }}</q-item-label></q-item-section><q-item-section side>{{ fmt1(slotDetail.pr) }} mm</q-item-section></q-item>
             <q-item>
               <q-item-section>Widzialność</q-item-section>
               <q-item-section side>{{ slotDetail.vis != null ? fmtVis(slotDetail.vis) + (slotDetail.vis < 1000 ? ' — mgła' : '') : '—' }}</q-item-section>
@@ -447,17 +482,31 @@ const props = defineProps({
 
 const $q = useQuasar()
 const HOURS = Array.from({ length: 25 }, (_, i) => ({ label: `${i}:00`, value: i }))
-// Rzeczywiste masy i oficjalne limity wiatru (m/s, wiatr ustalony) wg specyfikacji DJI
+// Rzeczywiste masy startowe i oficjalne limity wiatru (m/s) wg specyfikacji DJI (dji.com, stan 12.2026),
+// posortowane wg masy. Dla serii Enterprise (Mavic 3E/3T, Matrice) DJI podaje limit
+// „podczas startu i lądowania”. Masy z akumulatorem standardowym (bez Plus / akcesoriów).
 const DRONE_MODELS = [
-  { g: 250, name: 'DJI Mini 5 Pro', wind: 12 },
+  { g: 135, name: 'DJI Neo', wind: 8 },
+  { g: 151, name: 'DJI Neo 2', wind: 10.7 },
+  { g: 249, name: 'DJI Flip', wind: 10.7 },
+  { g: 249, name: 'DJI Lito 1', wind: 10.7 },
+  { g: 249, name: 'DJI Lito X1', wind: 10.7 },
   { g: 249, name: 'DJI Mini 4 Pro', wind: 10.7 },
+  { g: 249.9, name: 'DJI Mini 5 Pro', wind: 12 },
   { g: 377, name: 'DJI Avata 2', wind: 10.7 },
+  { g: 455, name: 'DJI Avata 360', wind: 10.7 },
   { g: 720, name: 'DJI Air 3', wind: 12 },
+  { g: 724, name: 'DJI Air 3S', wind: 12 },
   { g: 895, name: 'DJI Mavic 3', wind: 12 },
+  { g: 920, name: 'DJI Mavic 3T (Enterprise)', wind: 12 },
   { g: 963, name: 'DJI Mavic 3 Pro', wind: 12 },
+  { g: 1063, name: 'DJI Mavic 4 Pro', wind: 12 },
+  { g: 1219, name: 'DJI Matrice 4T / 4E', wind: 12 },
+  { g: 2239, name: 'DJI Matrice 5T', wind: 12 },
   { g: 3770, name: 'DJI Matrice 30T', wind: 12 },
   { g: 4310, name: 'DJI Inspire 3', wind: 12 },
-  { g: 6470, name: 'DJI Matrice 350', wind: 12 }
+  { g: 6470, name: 'DJI Matrice 350 RTK', wind: 12 },
+  { g: 9740, name: 'DJI Matrice 400', wind: 12 }
 ]
 // Klasy UE (kategorie otwarte): C0 <250 g, C1 <900 g, C2 <4 kg, C3/C4 <25 kg
 const DRONE_CLASSES = [
@@ -533,6 +582,7 @@ const fmtSigned = v => v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + 
 const DIR16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 const dirName = deg => DIR16[Math.round(deg / 22.5) % 16]
 const fmtVis = v => v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(v)} m`
+const prevHour = t => `${String((+t.slice(0, 2) + 23) % 24).padStart(2, '0')}:00`
 const span = times => times.length ? (times.length === 1 ? times[0] : `${times[0]}–${times[times.length - 1]}`) : ''
 
 // ---------- Geometria profilu ----------
@@ -792,7 +842,7 @@ async function fetchSurfaceExtras (pt) {
       timeout: 20000
     })
     const byTime = new Map((data.hourly?.time || []).map((t, i) => [t, i]))
-    return { h: data.hourly || {}, byTime, daily: data.daily || {} }
+    return { h: data.hourly || {}, byTime, daily: data.daily || {}, elevation: data.elevation }
   } catch {
     return { h: {}, byTime: new Map(), daily: {} }
   }
@@ -826,6 +876,7 @@ async function assess () {
   }
   loading.value = true
   result.value = null
+  profileHour.value = null
   try {
     const pt = await resolvePoint(props.location)
     const [extras, kp] = await Promise.all([fetchSurfaceExtras(pt), fetchKp()])
@@ -892,10 +943,12 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     }
   })
 
-  // --- Profil: agregacja w oknie dla każdej wysokości ---
-  const profile = DISPLAY_HEIGHTS.map((z, zi) => {
+  // --- Profil: agregacja dla każdej wysokości po wybranych godzinach ---
+  // (całe okno albo pojedyncza godzina — ta sama logika, te same flagi)
+  const buildProfile = rows => DISPLAY_HEIGHTS.map((z, zi) => {
+    const sub = rows.map(r => r.i)
     const src = srcByHeight[zi]
-    const cells = hourGrid.map(r => ({ ...r.cells[zi], time: r.time, i: r.i }))
+    const cells = rows.map(r => ({ ...r.cells[zi], time: r.time, i: r.i }))
     const speeds = cells.map(c => c.s)
     const ws = summarize(speeds)
     const ts = summarize(cells.map(c => c.t))
@@ -907,14 +960,14 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     let lapse = null
     const invTimes = []
     if (tl) {
-      const lapses = idx.map(i => {
+      const lapses = sub.map(i => {
         const a = nativeTemp(h, i, tl.lo)
         const b = nativeTemp(h, i, tl.hi)
         return a != null && b != null ? (b - a) / (tl.hi - tl.lo) * 100 : null
       })
       const ls = summarize(lapses)
       lapse = ls?.avg ?? null
-      idx.forEach((i, k) => {
+      sub.forEach((i, k) => {
         if (lapses[k] != null && lapses[k] * (tl.hi - tl.lo) / 100 >= INVERSION_MIN_DT) invTimes.push(hhmm(i))
       })
     }
@@ -925,7 +978,7 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     let shearTime = null
     let turnMax = null
     if (wl) {
-      idx.forEach(i => {
+      sub.forEach(i => {
         const a = nativeWind(h, i, wl.lo)
         const b = nativeWind(h, i, wl.hi)
         if (!a || !b) return
@@ -946,7 +999,7 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     // Chmura (szacunek) i oblodzenie
     const cloudTimes = []
     const icingTimes = []
-    hourGrid.forEach((r, k) => {
+    rows.forEach((r, k) => {
       const inCloud = r.cloudBase != null && z >= r.cloudBase
       if (inCloud) cloudTimes.push(r.time)
       const t = cells[k].t
@@ -1013,8 +1066,8 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
 
     const neighbourMax = src.kind === 'interp'
       ? {
-          lo: summarize(idx.map(i => nativeWind(h, i, src.lo)?.s))?.max ?? null,
-          hi: summarize(idx.map(i => nativeWind(h, i, src.hi)?.s))?.max ?? null
+          lo: summarize(sub.map(i => nativeWind(h, i, src.lo)?.s))?.max ?? null,
+          hi: summarize(sub.map(i => nativeWind(h, i, src.hi)?.s))?.max ?? null
         }
       : null
 
@@ -1056,6 +1109,8 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
       state
     }
   })
+  const profile = buildProfile(hourGrid)
+  const profileByHour = Object.fromEntries(hourGrid.map(r => [r.time, buildProfile([r])]))
 
   // --- Porywy (tylko 10 m) ---
   const gusts = idx.map(i => h.wind_gusts_10m?.[i]).filter(v => v != null)
@@ -1075,7 +1130,21 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
   const precip = +idx.reduce((a, i) => a + (h.precipitation?.[i] || 0), 0).toFixed(1)
   const cloudLow = summarize(idx.map(i => h.cloud_cover_low?.[i]))
   const freezeIdx = idx.map(i => extras.byTime.get(h.time[i])).filter(j => j != null)
-  const freeze = summarize(freezeIdx.map(j => extras.h.freezing_level_height?.[j]))
+  // Poziom zamarzania (izoterma 0 °C) przeliczony na m AGL względem terenu węzła modelu.
+  // Wartość ≤ 0 = model umieszcza izotermę 0 °C pod terenem, czyli mróz od samego gruntu.
+  const terrain = extras.elevation ?? data.elevation
+  const freeze = summarize(freezeIdx.map(j => {
+    const v = extras.h.freezing_level_height?.[j]
+    return v != null ? Math.max(0, v - terrain) : null
+  }))
+  const fmtFreeze = v => v <= 0 ? 'przy gruncie' : `${Math.round(v / 10) * 10} m`
+  const freezeValue = !freeze
+    ? '—'
+    : freeze.max <= 0
+      ? 'przy gruncie (mróz)'
+      : freeze.min === freeze.max
+        ? `${fmtFreeze(freeze.min)} AGL`
+        : `${fmtFreeze(freeze.min)} … ${fmtFreeze(freeze.max)} AGL`
   const cape = summarize(idx.map(i => h.cape?.[i]))
   const cloudBases = hourGrid.map(r => r.cloudBase).filter(v => v != null)
   const cloudBaseMin = cloudBases.length ? Math.min(...cloudBases) : null
@@ -1111,8 +1180,8 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     caution.push(`brak danych modelu dla ${profile.filter(p => p.state === 'none').map(p => p.height + ' m').join(', ')} — nie oceniono`)
   }
 
-  if (gust.state === 'over') noGo.push({ text: `porywy (10 m) ${fmt1(gustMax)} m/s > ${fmt1(tier.gust)} m/s (${span(gust.times)})` })
-  else if (gust.state === 'near') caution.push(`porywy (10 m) do ${fmt1(gustMax)} m/s`)
+  if (gust.state === 'over') noGo.push({ text: `porywy (wys. 10 m) ${fmt1(gustMax)} m/s > ${fmt1(tier.gust)} m/s (${span(gust.times)})` })
+  else if (gust.state === 'near') caution.push(`porywy (wys. 10 m) do ${fmt1(gustMax)} m/s`)
   const w10 = profile[0]
   if (gustMax != null && w10.max != null && gustMax >= 5 && gustMax > w10.max * 1.7) {
     caution.push('porywisty wiatr przy gruncie (poryw > 1,7× wiatru średniego) — turbulencja mechaniczna')
@@ -1166,6 +1235,7 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     modelNote,
     verdict,
     profile,
+    profileByHour,
     srcByHeight,
     hourGrid,
     gust,
@@ -1181,7 +1251,7 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
       { icon: 'umbrella', label: 'Opady w oknie', value: `${fmt1(precip)} mm`, src: modelSrc },
       { icon: 'visibility', label: 'Widzialność min', value: vis ? fmtVis(vis.min) : '—', src: 'Open-Meteo best match' },
       { icon: 'cloud', label: 'Zachmurzenie niskie', value: cloudLow ? `śr. ${Math.round(cloudLow.avg)} %` : '—', src: modelSrc },
-      { icon: 'ac_unit', label: 'Poziom zamarzania min', value: freeze ? (freeze.min <= data.elevation ? 'przy gruncie' : `${Math.round(freeze.min)} m n.p.m.`) : '—', src: 'Open-Meteo best match' },
+      { icon: 'ac_unit', label: 'Poziom zamarzania (0 °C) min…maks', value: freezeValue, src: 'Open-Meteo best match · m nad terenem' },
       { icon: 'bolt', label: 'CAPE maks', value: cape ? `${Math.round(cape.max)} J/kg` : '—', src: modelSrc },
       { icon: 'satellite_alt', label: 'Kp maks', value: kpMax != null ? fmt1(kpMax) + kpSuffix : '—', src: 'NOAA SWPC' },
       { icon: 'wb_twilight', label: 'Wschód / zachód', value: `${(extras.daily.sunrise?.[0] || '').slice(11) || '—'} / ${(extras.daily.sunset?.[0] || '').slice(11) || '—'}` }
@@ -1190,8 +1260,41 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
   }
 }
 
+// Wybór godziny profilu: null = całe okno (śr./maks.), 'HH:MM' = pojedyncza godzina
+const profileHour = ref(null)
+const profileHourOptions = computed(() => [
+  { label: 'Całe okno (śr. / maks.)', value: null },
+  ...(result.value?.hourGrid || []).map(r => ({ label: `Godz. ${r.time}`, value: r.time }))
+])
+const hourList = computed(() => (result.value?.hourGrid || []).map(r => r.time))
+function canStepHour (dir) {
+  const list = hourList.value
+  if (!list.length) return false
+  if (profileHour.value == null) return true
+  const k = list.indexOf(profileHour.value) + dir
+  return k >= -1 && k < list.length
+}
+function stepHour (dir) {
+  const list = hourList.value
+  if (profileHour.value == null) {
+    profileHour.value = dir > 0 ? list[0] : list[list.length - 1]
+    return
+  }
+  const k = list.indexOf(profileHour.value) + dir
+  profileHour.value = k < 0 ? null : list[Math.min(k, list.length - 1)]
+}
+function showHourProfile (time) {
+  profileHour.value = time
+  slotDetail.value = null
+}
+
 // W profilu pokazujemy od najwyższej wysokości (jak na wysokościomierzu)
-const profileDesc = computed(() => [...(result.value?.profile || [])].reverse())
+const profileDesc = computed(() => {
+  const r = result.value
+  if (!r) return []
+  const rows = (profileHour.value && r.profileByHour?.[profileHour.value]) || r.profile
+  return [...rows].reverse()
+})
 
 const pdfHourList = computed(() => (result.value?.hourGrid || []).map(r => r.time))
 
@@ -1321,7 +1424,7 @@ function generatePdf () {
       }
     })
     y = doc.lastAutoTable.finalY + 3
-    note(`Porywy (tylko 10 m): maks. ${fmt1(r.gust.max)} m/s, ${stateLabel(r.gust.state)}. "Blisko limitu" = powyżej ${fmt1(r.tierWind * 0.8)} m/s (80% limitu). Uskok = zmiana wektora wiatru w warstwie między poziomami modelu (od ${SHEAR_WARN} m/s). Gradient dodatni = inwersja. Chmura = szacunek podstawy 125 m x (T - Td).`)
+    note(`Poryw = najsilniejszy podmuch w ciągu poprzedzającej godziny, tylko na wys. 10 m AGL: maks. ${fmt1(r.gust.max)} m/s, ${stateLabel(r.gust.state)}. "Blisko limitu" = powyżej ${fmt1(r.tierWind * 0.8)} m/s (80% limitu). Uskok = zmiana wektora wiatru w warstwie między poziomami modelu (od ${SHEAR_WARN} m/s). Gradient dodatni = inwersja. Chmura = szacunek podstawy 125 m x (T - Td).`)
   }
 
   // Parametry kluczowe
@@ -1343,7 +1446,7 @@ function generatePdf () {
       ...tableOpts,
       styles: { ...tableOpts.styles, fontSize: 7, halign: 'center' },
       startY: y,
-      head: [['Godz.', ...DISPLAY_HEIGHTS.map((z, zi) => `${z} m${r.srcByHeight[zi].kind === 'interp' ? '*' : ''}`), 'Poryw 10 m', 'Opad mm', 'Pogoda']],
+      head: [['Godz.', ...DISPLAY_HEIGHTS.map((z, zi) => `${z} m${r.srcByHeight[zi].kind === 'interp' ? '*' : ''}`), 'Poryw (wys. 10 m)', 'Opad mm', 'Pogoda']],
       body: gridRows.map(row => [
         row.time,
         ...row.cells.map(c => c.s != null ? `${fmt1(c.s)}\n${dirName(c.d)}` : '-'),
@@ -1435,7 +1538,7 @@ function buildAdvice ({ temp2, vis, precip, gustMax, profile, thunder, cape, tie
     pilot.push('Kontrolować otoczenie i radar pogodowy — ryzyko konwekcji')
     gear.push('Mieć plan awaryjnego lądowania')
   }
-  if (freeze && freeze.min < 1000 && precip > 0) gear.push(`Poziom zamarzania ~${Math.round(freeze.min)} m n.p.m. — opady mogą być marznące`)
+  if (freeze && freeze.min < 1000 && precip > 0) gear.push(`Poziom zamarzania od ~${Math.round(freeze.min)} m AGL — opady mogą być marznące`)
   if (!pilot.length) pilot.push('Warunki pozwalają na standardowe operowanie')
   if (!gear.length) gear.push('Standardowe procedury przedlotowe')
   gear.push(`Limit wiatru (${tier.label}): ${fmt1(tier.wind)} m/s, porywy ${fmt1(tier.gust)} m/s`)
@@ -1538,6 +1641,11 @@ td.q-warn {
 td.q-no {
   background: rgba(198, 40, 40, 0.22);
   font-weight: 700;
+}
+.th-sub {
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.75;
 }
 .cell-val {
   font-weight: 600;
