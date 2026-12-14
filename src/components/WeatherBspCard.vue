@@ -41,6 +41,21 @@
       porywów {{ fmt1(droneTier.gust) }} m/s ({{ droneTier.src }}). Limit z instrukcji BSP nadpisuje model/klasę.
     </div>
 
+    <div class="row items-center q-gutter-sm q-mb-xs">
+      <span class="text-caption sig-muted">Model prognozy:</span>
+      <q-btn-toggle
+        v-model="modelPref" :options="MODEL_CHOICES.map(c => ({ label: c.label, value: c.value }))"
+        no-caps unelevated dense rounded toggle-color="primary" color="grey-3" text-color="grey-9" class="model-toggle"
+      />
+      <q-icon name="info" color="primary" size="18px" class="cursor-pointer">
+        <q-tooltip max-width="300px">
+          <div v-for="c in MODEL_CHOICES" :key="c.value" class="q-mb-xs"><b>{{ c.label }}</b> — {{ c.hint }}</div>
+          Gdy model nie obejmuje całego okna, używany jest kolejny (HARMONIE → ARPEGE → ICON).
+        </q-tooltip>
+      </q-icon>
+    </div>
+    <div class="text-caption sig-muted q-mb-md">{{ modelChoice.hint }}</div>
+
     <div class="row items-center q-gutter-sm q-mb-md">
       <q-btn color="primary" icon="flight_takeoff" label="Oceń warunki lotu" no-caps unelevated :loading="loading" @click="assess" />
       <q-btn
@@ -110,14 +125,14 @@
             {{ profileHour ? `Wartości o ${profileHour}.` : 'Średnia i maksimum z całego okna; w nawiasie godzina maksimum.' }}
           </div>
         </div>
-        <div class="col-12 col-sm-auto row items-center no-wrap">
+        <div class="col-12 col-sm-auto row items-center no-wrap hour-picker">
           <q-btn
             flat round dense icon="chevron_left" color="primary" :disable="!canStepHour(-1)"
             aria-label="Poprzednia godzina" @click="stepHour(-1)"
           />
           <q-select
             v-model="profileHour" :options="profileHourOptions" emit-value map-options
-            outlined dense options-dense label="Pokaż profil dla" style="min-width: 190px"
+            outlined dense options-dense label="Pokaż profil dla" class="col hour-select"
           >
             <template #prepend><q-icon name="schedule" /></template>
           </q-select>
@@ -129,7 +144,7 @@
       </div>
 
       <q-expansion-item
-        dense dense-toggle icon="help_outline" label="Jak czytać profil — jednostki, źródło, metoda"
+        dense dense-toggle icon="help_outline" :label="$q.screen.xs ? 'Jak czytać profil' : 'Jak czytać profil — jednostki, źródło, metoda'"
         header-class="text-primary" class="help-exp q-mb-sm"
       >
         <q-card flat class="q-pa-sm text-body2">
@@ -166,56 +181,61 @@
 
       <q-list bordered separator class="profile-list q-mb-md">
         <q-item v-for="row in profileDesc" :key="row.height" class="profile-item" :class="'pi--' + row.state">
-          <q-item-section avatar top>
-            <q-avatar rounded size="52px" :color="stateColor(row.state)" text-color="white" class="height-avatar">
+          <q-item-section avatar top class="pi-avatar">
+            <q-avatar rounded :size="$q.screen.xs ? '44px' : '52px'" :color="stateColor(row.state)" text-color="white" class="height-avatar">
               <div class="column items-center">
-                <span class="text-weight-bold">{{ row.height }}</span>
-                <span class="height-unit">m AGL</span>
+                <span class="ha-num">{{ row.height }}</span>
+                <span class="ha-unit">m AGL</span>
               </div>
             </q-avatar>
           </q-item-section>
 
-          <q-item-section>
+          <q-item-section class="pi-main">
             <template v-if="row.avg != null">
-              <q-item-label class="row items-center q-gutter-x-sm">
-                <span class="text-subtitle1 text-weight-bold">{{ fmt1(row.avg) }} m/s</span>
+              <div class="pi-head">
+                <span class="pi-speed">{{ fmt1(row.avg) }} m/s</span>
                 <span v-if="profileHour" class="sig-muted">o {{ profileHour }}</span>
-                <span v-else class="sig-muted">śr. · maks. <b>{{ fmt1(row.max) }} m/s</b> (o {{ row.maxTime }})</span>
-              </q-item-label>
-              <q-item-label class="row items-center q-gutter-x-md q-mt-xs">
-                <span class="row items-center no-wrap">
+                <span v-else class="sig-muted">śr. · maks. <b>{{ fmt1(row.max) }}</b> (o {{ row.maxTime }})</span>
+                <q-badge
+                  v-if="$q.screen.xs" class="pi-badge" :color="stateColor(row.state)"
+                  :label="`${row.pct}% · ${stateLabel(row.state)}`"
+                />
+              </div>
+              <div class="pi-readings">
+                <span class="pi-reading">
                   <q-icon
-                    name="navigation" size="18px" color="primary" class="q-mr-xs"
+                    name="navigation" size="16px" color="primary"
                     :style="{ transform: `rotate(${(row.dirDeg ?? 0) + 180}deg)` }"
                   />
-                  z <b class="q-mx-xs">{{ row.dir }}</b>
-                  <span v-if="row.dirDeg != null" class="sig-muted">({{ row.dirDeg }}°)</span>
+                  z <b>{{ row.dir }}</b>
+                  <span v-if="row.dirDeg != null" class="sig-muted">{{ row.dirDeg }}°</span>
                   <q-tooltip>Kierunek, z którego wieje{{ profileHour ? '' : ' (średnia wektorowa w oknie)' }}. Strzałka pokazuje, dokąd wieje.</q-tooltip>
                 </span>
-                <span v-if="row.tempAvg != null" class="row items-center no-wrap">
-                  <q-icon name="device_thermostat" size="18px" color="deep-orange-5" class="q-mr-xs" />
+                <span v-if="row.tempAvg != null" class="pi-reading">
+                  <q-icon name="device_thermostat" size="16px" color="deep-orange-5" />
                   <b>{{ fmt1(row.tempAvg) }} °C</b>
-                  <span v-if="!profileHour" class="sig-muted q-ml-xs">({{ fmt1(row.tempMin) }}…{{ fmt1(row.tempMax) }})</span>
+                  <span v-if="!profileHour" class="sig-muted">{{ fmt1(row.tempMin) }}…{{ fmt1(row.tempMax) }}</span>
                 </span>
-                <span v-if="row.lapse != null" class="row items-center no-wrap sig-muted">
-                  <q-icon name="trending_up" size="18px" class="q-mr-xs" />
+                <span v-if="row.lapse != null" class="pi-reading sig-muted">
+                  <q-icon name="trending_up" size="16px" />
                   {{ fmtSigned(row.lapse) }} °C/100 m
                   <q-tooltip>{{ profileHour ? 'Gradient' : 'Średni gradient' }} temperatury w warstwie {{ row.tempLayer }} m. Wartość dodatnia = cieplej wyżej (inwersja).</q-tooltip>
                 </span>
-              </q-item-label>
-              <q-item-label v-if="row.src.kind === 'interp'" caption class="q-mt-xs">
-                Sąsiednie poziomy modelu: {{ row.src.lo }} m {{ profileHour ? '' : 'maks. ' }}{{ fmt1(row.neighbourMax.lo) }} m/s ·
-                {{ row.src.hi }} m {{ profileHour ? '' : 'maks. ' }}{{ fmt1(row.neighbourMax.hi) }} m/s
-              </q-item-label>
+              </div>
+              <div v-if="row.src.kind === 'interp'" class="pi-neighbours sig-muted">
+                Poziomy modelu{{ profileHour ? '' : ' (maks.)' }}:
+                <span class="text-no-wrap">{{ row.src.lo }} m → {{ fmt1(row.neighbourMax.lo) }} m/s</span>,
+                <span class="text-no-wrap">{{ row.src.hi }} m → {{ fmt1(row.neighbourMax.hi) }} m/s</span>
+              </div>
             </template>
-            <q-item-label v-else class="sig-muted">
+            <div v-else class="sig-muted">
               Model {{ result.model.name }} nie liczy wiatru na tej wysokości (najwyższy poziom: {{ Math.max(...result.model.wind) }} m).
               Wartość nie jest szacowana.
-            </q-item-label>
+            </div>
 
-            <div class="row q-gutter-xs q-mt-xs">
+            <div class="pi-chips">
               <q-chip
-                dense square text-color="white" :color="srcColor(row.src.kind)" :icon="srcIcon(row.src.kind)"
+                dense square text-color="white" :color="srcColor(row.src.kind)" :icon="srcIcon(row.src.kind)" class="pi-chip"
               >
                 {{ srcLabel(row.src) }}
                 <q-tooltip v-if="row.src.kind === 'interp'">
@@ -224,7 +244,7 @@
               </q-chip>
               <q-chip
                 v-for="f in row.flags" :key="f.key" dense square
-                :color="f.color" text-color="white" :icon="f.icon"
+                :color="f.color" text-color="white" :icon="f.icon" class="pi-chip"
               >
                 {{ f.label }}
                 <q-tooltip max-width="280px">{{ f.tip }}</q-tooltip>
@@ -232,7 +252,7 @@
             </div>
           </q-item-section>
 
-          <q-item-section side top>
+          <q-item-section v-if="!$q.screen.xs" side top class="items-center">
             <q-circular-progress
               v-if="row.max != null"
               show-value
@@ -344,7 +364,8 @@
               <div>
                 <div class="text-caption sig-muted">{{ s.label }}</div>
                 <div class="text-subtitle2 text-weight-bold">{{ s.value }}</div>
-                <div v-if="s.src" class="stat-src sig-muted">{{ s.src }}</div>
+                <div v-if="s.note" class="stat-note">{{ s.note }}</div>
+                <div v-if="s.src" class="stat-src sig-muted">źródło: {{ s.src }}</div>
               </div>
             </q-card-section>
           </q-card>
@@ -382,7 +403,7 @@
 
     <!-- Szczegóły godziny -->
     <q-dialog :model-value="!!slotDetail" @update:model-value="slotDetail = null">
-      <q-card v-if="slotDetail" style="min-width: 320px; max-width: 94vw">
+      <q-card v-if="slotDetail" class="detail-card">
         <q-card-section class="row items-center q-pb-sm">
           <q-icon name="schedule" color="primary" size="sm" class="q-mr-sm" />
           <div class="text-subtitle1 text-weight-bold">Godzina {{ slotDetail.time }}</div>
@@ -391,25 +412,44 @@
         </q-card-section>
         <q-card-section class="q-pt-none">
           <q-btn
-            outline dense no-caps color="primary" icon="vertical_align_top" class="q-mb-sm"
+            outline dense no-caps color="primary" icon="vertical_align_top" class="q-mb-sm full-width-xs"
             :label="`Pokaż profil dla ${slotDetail.time}`"
             @click="showHourProfile(slotDetail.time)"
           />
           <div class="text-caption sig-muted q-mb-xs">Wiatr i temperatura — wartości o {{ slotDetail.time }}.</div>
-          <q-markup-table flat dense bordered>
+          <q-markup-table flat dense bordered class="detail-table">
             <thead>
-              <tr><th class="text-left">Wys.</th><th>Wiatr [m/s]</th><th>Skąd</th><th>Temp. [°C]</th><th>Źródło</th></tr>
+              <tr>
+                <th class="text-left">Wys.</th>
+                <th>Wiatr<div class="th-sub">m/s</div></th>
+                <th>Skąd</th>
+                <th>Temp.<div class="th-sub">°C</div></th>
+              </tr>
             </thead>
             <tbody>
-              <tr v-for="(c, ci) in [...slotDetail.cells].reverse()" :key="ci">
-                <td>{{ c.z }} m</td>
+              <tr v-for="(c, ci) in [...slotDetail.cells].reverse()" :key="ci" :class="{ 'tr-interp': c.src.kind === 'interp' }">
+                <td class="text-left text-no-wrap">
+                  {{ c.z }} m
+                  <q-icon v-if="c.src.kind === 'interp'" name="functions" color="amber-8" size="14px">
+                    <q-tooltip>{{ srcLabel(c.src) }}</q-tooltip>
+                  </q-icon>
+                  <q-icon v-else-if="c.src.kind === 'native'" name="verified" color="positive" size="14px">
+                    <q-tooltip>dane modelu</q-tooltip>
+                  </q-icon>
+                </td>
                 <td class="text-center" :class="c.cls">{{ fmt1(c.s) }}</td>
-                <td class="text-center">{{ c.d != null ? `${dirName(c.d)} (${Math.round(c.d)}°)` : '—' }}</td>
+                <td class="text-center text-no-wrap">
+                  <template v-if="c.d != null">{{ dirName(c.d) }} <span class="sig-muted">{{ Math.round(c.d) }}°</span></template>
+                  <template v-else>—</template>
+                </td>
                 <td class="text-center">{{ fmt1(c.t) }}</td>
-                <td class="text-center text-caption">{{ srcLabel(c.src) }}</td>
               </tr>
             </tbody>
           </q-markup-table>
+          <div class="row items-center q-gutter-x-md text-caption sig-muted q-mt-xs">
+            <span class="row items-center no-wrap"><q-icon name="verified" color="positive" size="14px" class="q-mr-xs" />dane modelu</span>
+            <span class="row items-center no-wrap"><q-icon name="functions" color="amber-8" size="14px" class="q-mr-xs" />interpolacja log. (kursywa)</span>
+          </div>
           <q-list dense class="q-mt-sm">
             <q-item>
               <q-item-section>
@@ -520,31 +560,60 @@ const DRONE_CLASSES = [
 // Źródło profilu pionowego.
 // Używamy JEDNEGO modelu dla całego profilu (bez `best_match`, który potrafi
 // składać różne wysokości z różnych modeli) i pobieramy wyłącznie poziomy,
-// które model liczy natywnie wg dokumentacji Open-Meteo:
+// które model liczy natywnie wg dokumentacji Open-Meteo (zasięg sprawdzony dla całej Polski):
+//  - HARMONIE-AROME DINI (DMI, 2 km): wiatr 10/50/100/150/250 m, temp. 2/50/100/150/250 m, ~2,5 dnia,
 //  - ARPEGE Europe (Météo-France, 0,1°): wiatr i temp. 10/20/50/100/150/200 m, ~4 dni,
 //  - ICON (DWD; ICON-EU 6,5 km, dalej Global 13 km): 10/80/120/180 m, ~7 dni.
 // Poziomy pośrednie (Open-Meteo zwraca np. 80 m dla ARPEGE) NIE są natywne —
 // nie pobieramy ich; liczymy własną, jawnie oznaczoną interpolację.
 // ---------------------------------------------------------------------------
 const DISPLAY_HEIGHTS = [10, 20, 40, 60, 80, 100, 120, 200]
-const PROFILE_MODELS = [
-  {
+const MODELS = {
+  harmonie: {
+    id: 'dmi_harmonie_arome_europe',
+    name: 'HARMONIE-AROME',
+    provider: 'DMI',
+    grid: '2 km',
+    range: '~2,5 dnia',
+    wind: [10, 50, 100, 150, 250],
+    temp: [2, 50, 100, 150, 250],
+    extraVars: ['visibility']
+  },
+  arpege: {
     id: 'meteofrance_arpege_europe',
     name: 'ARPEGE Europe',
     provider: 'Météo-France',
     grid: '~11 km',
+    range: '~4 dni',
     wind: [10, 20, 50, 100, 150, 200],
     temp: [2, 20, 50, 100, 150, 200]
   },
-  {
+  icon: {
     id: 'icon_seamless',
     name: 'ICON',
     provider: 'DWD',
     grid: '6,5 km (ICON-EU), dalej 13 km',
+    range: '~7 dni',
     wind: [10, 80, 120, 180],
     temp: [2, 80, 120, 180]
   }
+}
+// Wybór użytkownika = model preferowany; gdy nie obejmuje całego okna, kolejne z łańcucha.
+const MODEL_CHOICES = [
+  {
+    value: 'arpege',
+    label: 'ARPEGE 11 km',
+    hint: 'Więcej poziomów natywnych (10/20/50/100/150/200 m), prognoza do ~4 dni. Siatka 11 km uśrednia teren.',
+    chain: ['arpege', 'icon']
+  },
+  {
+    value: 'harmonie',
+    label: 'HARMONIE 2 km',
+    hint: 'Siatka 2 km — lepiej oddaje lokalny teren (góry, doliny, wybrzeże). Mniej poziomów natywnych (10/50/100/150/250 m), prognoza do ~2,5 dnia.',
+    chain: ['harmonie', 'arpege', 'icon']
+  }
 ]
+const MODEL_PREF_KEY = 'wot.bsp.modelPref'
 const SURFACE_VARS = ['wind_gusts_10m', 'precipitation', 'weather_code', 'cloud_cover_low', 'cape', 'dew_point_2m', 'relative_humidity_2m']
 
 const SHEAR_WARN = 4 // m/s zmiany wektora w warstwie — umiarkowany uskok
@@ -556,6 +625,9 @@ const ICING_TEMP = 1 // °C
 // więc mniejsze różnice w cienkich warstwach to szum zaokrągleń).
 const INVERSION_MIN_DT = 0.3
 
+const modelPref = ref(localStorage.getItem(MODEL_PREF_KEY) === 'harmonie' ? 'harmonie' : 'arpege')
+watch(modelPref, v => localStorage.setItem(MODEL_PREF_KEY, v))
+const modelChoice = computed(() => MODEL_CHOICES.find(c => c.value === modelPref.value))
 const hourFrom = ref(6)
 const hourTo = ref(18)
 const droneWeight = ref(895)
@@ -583,6 +655,7 @@ const DIR16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW
 const dirName = deg => DIR16[Math.round(deg / 22.5) % 16]
 const fmtVis = v => v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(v)} m`
 const prevHour = t => `${String((+t.slice(0, 2) + 23) % 24).padStart(2, '0')}:00`
+const fmtFreeze0 = v => v <= 0 ? 'gruntu' : `~${Math.round(v / 10) * 10} m`
 const span = times => times.length ? (times.length === 1 ? times[0] : `${times[0]}–${times[times.length - 1]}`) : ''
 
 // ---------- Geometria profilu ----------
@@ -800,7 +873,8 @@ async function fetchProfile (model, pt) {
   const hourly = [
     ...model.wind.flatMap(z => [`wind_speed_${z}m`, `wind_direction_${z}m`]),
     ...model.temp.map(z => `temperature_${z}m`),
-    ...SURFACE_VARS
+    ...SURFACE_VARS,
+    ...(model.extraVars || [])
   ].join(',')
   const { data } = await axios.get('https://api.open-meteo.com/v1/forecast', {
     params: {
@@ -884,7 +958,8 @@ async function assess () {
     let model = null
     let prof = null
     const skipped = []
-    for (const m of PROFILE_MODELS) {
+    for (const key of modelChoice.value.chain) {
+      const m = MODELS[key]
       try {
         prof = await fetchProfile(m, pt)
       } catch {
@@ -897,10 +972,10 @@ async function assess () {
       skipped.push(m.name)
     }
     if (!prof) {
-      throw new Error('Brak pełnego profilu pionowego dla tej daty/okna. Modele wysokościowe sięgają ok. 4 dni (ARPEGE) i 7 dni (ICON) naprzód.')
+      throw new Error('Brak pełnego profilu pionowego dla tej daty/okna. Modele wysokościowe sięgają ok. 2,5 dnia (HARMONIE), 4 dni (ARPEGE) i 7 dni (ICON) naprzód.')
     }
     const modelNote = skipped.length
-      ? `${skipped.join(', ')} nie obejmuje całego wybranego okna — użyto modelu ${model.name}.`
+      ? `${skipped.join(', ')} nie obejmuje całego wybranego okna (zasięg ${skipped.map(n => Object.values(MODELS).find(m => m.name === n).range).join(', ')}) — użyto modelu ${model.name}.`
       : ''
 
     result.value = buildResult({ pt, model, prof, extras, kp, modelNote })
@@ -917,7 +992,9 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
   const { data, h, idx } = prof
   const tier = droneTier.value
   const hhmm = i => h.time[i].slice(11, 16)
+  const visFromModel = (h.visibility || []).some(v => v != null)
   const visAt = i => {
+    if (visFromModel) return h.visibility[i] ?? null
     const j = extras.byTime.get(h.time[i])
     return j != null ? (extras.h.visibility?.[j] ?? null) : null
   }
@@ -1129,22 +1206,38 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
   const vis = summarize(hourGrid.map(r => r.vis))
   const precip = +idx.reduce((a, i) => a + (h.precipitation?.[i] || 0), 0).toFixed(1)
   const cloudLow = summarize(idx.map(i => h.cloud_cover_low?.[i]))
-  const freezeIdx = idx.map(i => extras.byTime.get(h.time[i])).filter(j => j != null)
-  // Poziom zamarzania (izoterma 0 °C) przeliczony na m AGL względem terenu węzła modelu.
-  // Wartość ≤ 0 = model umieszcza izotermę 0 °C pod terenem, czyli mróz od samego gruntu.
+  // Granica mrozu = wysokość izotermy 0 °C, przeliczona na metry nad terenem węzła modelu.
+  // Wartość ≤ 0 = model umieszcza izotermę pod terenem, czyli mróz już przy ziemi.
   const terrain = extras.elevation ?? data.elevation
-  const freeze = summarize(freezeIdx.map(j => {
-    const v = extras.h.freezing_level_height?.[j]
-    return v != null ? Math.max(0, v - terrain) : null
-  }))
+  const freezeRows = idx.map(i => {
+    const j = extras.byTime.get(h.time[i])
+    const v = j != null ? extras.h.freezing_level_height?.[j] : null
+    return v != null ? { time: hhmm(i), agl: Math.max(0, v - terrain) } : null
+  }).filter(Boolean)
+  const freeze = freezeRows.length
+    ? {
+        min: freezeRows.reduce((a, b) => (b.agl < a.agl ? b : a)),
+        max: freezeRows.reduce((a, b) => (b.agl > a.agl ? b : a))
+      }
+    : null
   const fmtFreeze = v => v <= 0 ? 'przy gruncie' : `${Math.round(v / 10) * 10} m`
-  const freezeValue = !freeze
-    ? '—'
-    : freeze.max <= 0
-      ? 'przy gruncie (mróz)'
-      : freeze.min === freeze.max
-        ? `${fmtFreeze(freeze.min)} AGL`
-        : `${fmtFreeze(freeze.min)} … ${fmtFreeze(freeze.max)} AGL`
+  let freezeValue = '—'
+  let freezeNote = ''
+  if (freeze) {
+    if (freeze.max.agl <= 0) {
+      freezeValue = 'przy gruncie'
+      freezeNote = 'Przez całe okno 0 °C jest już przy ziemi — na każdej wysokości lotu panuje mróz.'
+    } else if (freeze.min.agl === freeze.max.agl) {
+      freezeValue = fmtFreeze(freeze.min.agl)
+      freezeNote = `Na ${fmtFreeze(freeze.min.agl)} nad terenem temperatura spada do 0 °C — wyżej jest mróz.`
+    } else {
+      freezeValue = `${fmtFreeze(freeze.min.agl)} → ${fmtFreeze(freeze.max.agl)}`
+      freezeNote = `Wysokość, na której temperatura spada do 0 °C — wyżej jest mróz. Najniżej o ${freeze.min.time}` +
+        (freeze.min.agl <= 0 ? ' (mróz już przy ziemi)' : ` (${fmtFreeze(freeze.min.agl)} nad terenem)`) +
+        `, najwyżej o ${freeze.max.time} (${fmtFreeze(freeze.max.agl)} nad terenem).`
+    }
+    if (freeze.max.agl > 0) freezeNote += ' Przy inwersji mróz może być też niżej — temperatury na wysokościach lotu są w profilu.'
+  }
   const cape = summarize(idx.map(i => h.cape?.[i]))
   const cloudBases = hourGrid.map(r => r.cloudBase).filter(v => v != null)
   const cloudBaseMin = cloudBases.length ? Math.min(...cloudBases) : null
@@ -1249,9 +1342,9 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
       { icon: 'device_thermostat', label: 'Temp. 2 m min/maks', value: temp2 ? `${fmt1(temp2.min)} / ${fmt1(temp2.max)} °C` : '—', src: modelSrc },
       { icon: 'water', label: 'Wilgotność 2 m', value: rh ? `${Math.round(rh.min)}–${Math.round(rh.max)} %` : '—', src: modelSrc },
       { icon: 'umbrella', label: 'Opady w oknie', value: `${fmt1(precip)} mm`, src: modelSrc },
-      { icon: 'visibility', label: 'Widzialność min', value: vis ? fmtVis(vis.min) : '—', src: 'Open-Meteo best match' },
+      { icon: 'visibility', label: 'Widzialność min', value: vis ? fmtVis(vis.min) : '—', src: visFromModel ? modelSrc : 'Open-Meteo (model domyślny)' },
       { icon: 'cloud', label: 'Zachmurzenie niskie', value: cloudLow ? `śr. ${Math.round(cloudLow.avg)} %` : '—', src: modelSrc },
-      { icon: 'ac_unit', label: 'Poziom zamarzania (0 °C) min…maks', value: freezeValue, src: 'Open-Meteo best match · m nad terenem' },
+      { icon: 'ac_unit', label: 'Granica mrozu (0 °C)', value: freezeValue, note: freezeNote, src: 'Open-Meteo (model domyślny)' },
       { icon: 'bolt', label: 'CAPE maks', value: cape ? `${Math.round(cape.max)} J/kg` : '—', src: modelSrc },
       { icon: 'satellite_alt', label: 'Kp maks', value: kpMax != null ? fmt1(kpMax) + kpSuffix : '—', src: 'NOAA SWPC' },
       { icon: 'wb_twilight', label: 'Wschód / zachód', value: `${(extras.daily.sunrise?.[0] || '').slice(11) || '—'} / ${(extras.daily.sunset?.[0] || '').slice(11) || '—'}` }
@@ -1433,7 +1526,7 @@ function generatePdf () {
     autoTable(doc, {
       ...tableOpts,
       startY: y,
-      body: r.stats.map(s => [s.label, s.value, s.src || ''])
+      body: r.stats.map(s => [s.label, s.value.replace('→', '-') + (s.note ? `\n${s.note}` : ''), s.src || ''])
     })
     y = doc.lastAutoTable.finalY + 6
   }
@@ -1538,7 +1631,7 @@ function buildAdvice ({ temp2, vis, precip, gustMax, profile, thunder, cape, tie
     pilot.push('Kontrolować otoczenie i radar pogodowy — ryzyko konwekcji')
     gear.push('Mieć plan awaryjnego lądowania')
   }
-  if (freeze && freeze.min < 1000 && precip > 0) gear.push(`Poziom zamarzania od ~${Math.round(freeze.min)} m AGL — opady mogą być marznące`)
+  if (freeze && freeze.min.agl < 1000 && precip > 0) gear.push(`Granica mrozu od ${fmtFreeze0(freeze.min.agl)} nad terenem — opady mogą być marznące`)
   if (!pilot.length) pilot.push('Warunki pozwalają na standardowe operowanie')
   if (!gear.length) gear.push('Standardowe procedury przedlotowe')
   gear.push(`Limit wiatru (${tier.label}): ${fmt1(tier.wind)} m/s, porywy ${fmt1(tier.gust)} m/s`)
@@ -1573,6 +1666,106 @@ function buildAdvice ({ temp2, vis, precip, gustMax, profile, thunder, cape, tie
   border-left-color: #c62828;
 }
 
+.model-toggle {
+  border: 1px solid var(--app-border, rgba(0, 0, 0, 0.12));
+}
+
+.pi-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+.pi-speed {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+.pi-badge {
+  font-size: 11px;
+  padding: 3px 6px;
+}
+.pi-readings {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  row-gap: 2px;
+  margin-top: 4px;
+}
+.pi-reading {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.pi-neighbours {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.pi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.pi-chips .q-chip {
+  margin: 0;
+}
+.detail-card {
+  width: 560px;
+  max-width: 96vw;
+}
+.detail-table th,
+.detail-table td {
+  padding: 4px 6px;
+}
+.detail-table .tr-interp td {
+  font-style: italic;
+}
+.hour-select {
+  min-width: 170px;
+}
+.hour-table th:first-child,
+.hour-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--app-surface, #fff);
+}
+@media (max-width: 599px) {
+  .profile-item {
+    padding: 8px 8px 8px 6px;
+  }
+  .pi-avatar {
+    min-width: 52px;
+    padding-right: 8px;
+  }
+  .pi-speed {
+    font-size: 1rem;
+  }
+  .height-avatar .ha-num {
+    font-size: 15px;
+  }
+  .height-avatar .ha-unit {
+    font-size: 8px;
+  }
+  .pi-readings {
+    column-gap: 10px;
+    font-size: 13px;
+  }
+  .pi-chip {
+    font-size: 12px;
+  }
+  .hour-table th,
+  .hour-table td {
+    padding: 3px 4px;
+    font-size: 12px;
+  }
+  .full-width-xs {
+    width: 100%;
+  }
+}
+
 .help-exp {
   border: 1px solid var(--app-border, rgba(0, 0, 0, 0.1));
   border-radius: 10px;
@@ -1601,18 +1794,26 @@ function buildAdvice ({ temp2, vis, precip, gustMax, profile, thunder, cape, tie
 .pi--ok { border-left-color: #2e7d32; }
 .pi--none { border-left-color: #9e9e9e; }
 
-.height-avatar {
-  font-size: 16px;
-  line-height: 1.05;
+.height-avatar .ha-num {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
 }
-.height-unit {
+.height-avatar .ha-unit {
   font-size: 9px;
+  line-height: 1;
+  margin-top: 3px;
   opacity: 0.9;
 }
 .pct-label {
   font-size: 11px;
 }
 
+.stat-note {
+  font-size: 11px;
+  line-height: 1.3;
+  margin-top: 2px;
+}
 .stat-src {
   font-size: 10px;
 }
