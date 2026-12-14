@@ -28,6 +28,7 @@
           v-model="dateRange.from"
           readonly
           filled
+          :hint="mode === 'bsp' ? `Ocena BSP: do ${BSP_MAX_DAYS} dni naprzód (zasięg modeli z profilem wysokościowym)` : undefined"
           class="q-mb-md"
         >
           <template v-slot:append>
@@ -196,7 +197,7 @@
 </template>
 
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, watch } from 'vue'
 import { useQuasar, date } from 'quasar'
 import axios from 'axios'
 import BackNav from 'components/BackNav.vue'
@@ -212,6 +213,16 @@ const loadingWeather = ref(false)
 const showHourly = ref([])
 const dateRange = reactive({ from: today })
 const showDateFrom = ref(false)
+
+const BSP_MAX_DAYS = 7
+
+// Po przełączeniu na tryb BSP data spoza zasięgu modeli wysokościowych wraca na dzisiaj
+watch(mode, m => {
+  if (m === 'bsp' && !isValidWeatherDate(dateRange.from)) {
+    dateRange.from = today
+    $q.notify({ type: 'info', message: `Ocena BSP obejmuje maks. ${BSP_MAX_DAYS} dni naprzód — ustawiono dzisiejszą datę.` })
+  }
+})
 
 const VC_API_KEY = 'MWXSN4NYNQBKTY7PWCA5XR5TJ'
 
@@ -265,8 +276,9 @@ const isValidWeatherDate = dateObj => {
   }
   const todayDate = date.extractDate(today, 'YYYY-MM-DD')
   const diff = date.getDateDiff(picked, todayDate, 'days')
-  // Visual Crossing: historia i prognoza do 15 dni w przód, 7+ dni wstecz (darmowy plan)
-  return diff >= -7 && diff <= 15
+  // Visual Crossing: historia i prognoza do 15 dni w przód, 7+ dni wstecz (darmowy plan).
+  // Ocena BSP: profil pionowy (ARPEGE/ICON) sięga ok. 7 dni naprzód.
+  return diff >= -7 && diff <= (mode.value === 'bsp' ? BSP_MAX_DAYS : 15)
 }
 
 function formatSevereRisk (val) {
