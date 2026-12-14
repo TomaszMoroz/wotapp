@@ -416,7 +416,9 @@
             :label="`Pokaż profil dla ${slotDetail.time}`"
             @click="showHourProfile(slotDetail.time)"
           />
-          <div class="text-caption sig-muted q-mb-xs">Wiatr i temperatura — wartości o {{ slotDetail.time }}.</div>
+          <div class="text-caption sig-muted q-mb-xs">
+            Wartości o {{ slotDetail.time }}. <b>Dotknij wiersza</b>, aby zobaczyć szczegóły dla tej wysokości.
+          </div>
           <q-markup-table flat dense bordered class="detail-table">
             <thead>
               <tr>
@@ -427,7 +429,13 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(c, ci) in [...slotDetail.cells].reverse()" :key="ci" :class="{ 'tr-interp': c.src.kind === 'interp' }">
+              <tr
+                v-for="c in [...slotDetail.cells].reverse()" :key="c.z"
+                class="cursor-pointer"
+                :class="{ 'tr-interp': c.src.kind === 'interp', 'tr-active': c.z === detailHeight }"
+                :aria-selected="c.z === detailHeight"
+                @click="detailHeight = c.z"
+              >
                 <td class="text-left text-no-wrap">
                   {{ c.z }} m
                   <q-icon v-if="c.src.kind === 'interp'" name="functions" color="amber-8" size="14px">
@@ -450,24 +458,130 @@
             <span class="row items-center no-wrap"><q-icon name="verified" color="positive" size="14px" class="q-mr-xs" />dane modelu</span>
             <span class="row items-center no-wrap"><q-icon name="functions" color="amber-8" size="14px" class="q-mr-xs" />interpolacja log. (kursywa)</span>
           </div>
-          <q-list dense class="q-mt-sm">
+          <q-card v-if="detailSel" flat bordered class="height-detail q-mt-sm">
+            <q-card-section class="row items-center no-wrap q-py-sm">
+              <q-avatar rounded size="40px" :color="stateColor(detailSel.p.state)" text-color="white" class="height-avatar q-mr-sm">
+                <div class="column items-center">
+                  <span class="ha-num">{{ detailSel.z }}</span>
+                  <span class="ha-unit">m AGL</span>
+                </div>
+              </q-avatar>
+              <div class="col">
+                <div class="text-subtitle2 text-weight-bold">Szczegóły dla {{ detailSel.z }} m</div>
+                <div class="text-caption sig-muted">godz. {{ slotDetail.time }} · {{ srcLabel(detailSel.p.src) }}</div>
+              </div>
+              <q-badge
+                v-if="detailSel.p.avg != null" :color="stateColor(detailSel.p.state)"
+                :label="`${detailSel.p.pct}% limitu`"
+              />
+            </q-card-section>
+            <q-separator />
+            <div v-if="detailSel.p.avg == null" class="q-pa-md sig-muted">
+              Model {{ result.model.name }} nie liczy wiatru na tej wysokości — brak danych, wartości nie są szacowane.
+            </div>
+            <q-list v-else dense class="q-py-xs">
+              <q-item>
+                <q-item-section avatar><q-icon name="air" color="primary" /></q-item-section>
+                <q-item-section>
+                  <q-item-label>Wiatr</q-item-label>
+                  <q-item-label caption>z {{ detailSel.p.dir }} ({{ detailSel.p.dirDeg }}°) · {{ fmt1(detailSel.p.avg * 3.6) }} km/h</q-item-label>
+                </q-item-section>
+                <q-item-section side class="text-weight-bold">{{ fmt1(detailSel.p.avg) }} m/s</q-item-section>
+              </q-item>
+              <q-item>
+                <q-item-section avatar><q-icon name="storm" :color="stateColor(detailSel.gustState)" /></q-item-section>
+                <q-item-section>
+                  <q-item-label>
+                    Poryw
+                    <q-badge v-if="!detailSel.gustModel" outline color="amber-9" label="szacunek" class="q-ml-xs" />
+                  </q-item-label>
+                  <q-item-label caption>
+                    <template v-if="detailSel.gustModel">dane modelu · najsilniejszy podmuch {{ prevHour(slotDetail.time) }}–{{ slotDetail.time }}</template>
+                    <template v-else>wiatr na {{ detailSel.z }} m + nadwyżka porywu z 10 m ({{ fmt1(detailSel.gustExcess) }} m/s)</template>
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section side class="text-weight-bold">
+                  {{ detailSel.gust != null ? `${detailSel.gust > 0 && !detailSel.gustModel ? '~' : ''}${fmt1(detailSel.gust)} m/s` : '—' }}
+                </q-item-section>
+                <q-tooltip v-if="!detailSel.gustModel" max-width="300px">
+                  Modele podają porywy tylko na wysokości 10 m. Na tej wysokości poryw szacujemy jako wiatr
+                  na {{ detailSel.z }} m powiększony o nadwyżkę porywu nad wiatrem średnim zmierzoną na 10 m
+                  (w warstwie przyziemnej siła turbulencji zmienia się z wysokością niewiele). To szacunek, nie dane modelu.
+                </q-tooltip>
+              </q-item>
+              <q-item>
+                <q-item-section avatar><q-icon name="device_thermostat" color="deep-orange-5" /></q-item-section>
+                <q-item-section>
+                  <q-item-label>Temperatura</q-item-label>
+                  <q-item-label v-if="detailSel.p.lapse != null" caption>
+                    gradient {{ fmtSigned(detailSel.p.lapse) }} °C/100 m w warstwie {{ detailSel.p.tempLayer }} m
+                    <template v-if="detailSel.p.flags.some(f => f.key === 'inv')"> — inwersja</template>
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section side class="text-weight-bold">{{ fmt1(detailSel.p.tempAvg) }} °C</q-item-section>
+              </q-item>
+              <q-item v-if="detailSel.p.shearMax != null">
+                <q-item-section avatar><q-icon name="swap_vert" color="blue-grey-6" /></q-item-section>
+                <q-item-section>
+                  <q-item-label>Uskok wiatru</q-item-label>
+                  <q-item-label caption>
+                    zmiana wektora wiatru w warstwie {{ detailSel.p.shearLayer }} m<template v-if="detailSel.p.turnMax != null">, skręt {{ Math.round(detailSel.p.turnMax) }}°</template>
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section side class="text-weight-bold">{{ fmt1(detailSel.p.shearMax) }} m/s</q-item-section>
+              </q-item>
+              <q-item>
+                <q-item-section avatar><q-icon name="cloud" color="blue-grey-6" /></q-item-section>
+                <q-item-section>
+                  <q-item-label>Chmury (szacunek)</q-item-label>
+                  <q-item-label caption>podstawa chmur {{ slotDetail.cloudBase != null ? `~${slotDetail.cloudBase} m AGL` : '— brak niskich chmur' }}</q-item-label>
+                </q-item-section>
+                <q-item-section side>
+                  <q-badge :color="detailSel.inCloud ? 'deep-orange-6' : 'positive'" :label="detailSel.inCloud ? 'możliwa chmura' : 'poniżej chmur'" />
+                </q-item-section>
+              </q-item>
+              <q-item>
+                <q-item-section avatar><q-icon name="ac_unit" :color="detailSel.icing ? 'negative' : 'blue-grey-6'" /></q-item-section>
+                <q-item-section>
+                  <q-item-label>Oblodzenie</q-item-label>
+                  <q-item-label caption>temperatura ≤ +1 °C przy chmurze lub opadzie</q-item-label>
+                </q-item-section>
+                <q-item-section side>
+                  <q-badge :color="detailSel.icing ? 'negative' : 'positive'" :label="detailSel.icing ? 'ryzyko' : 'brak'" />
+                </q-item-section>
+              </q-item>
+            </q-list>
+            <div v-if="detailSel.p.flags.length" class="pi-chips q-px-md q-pb-sm">
+              <q-chip
+                v-for="f in detailSel.p.flags" :key="f.key" dense square
+                :color="f.color" text-color="white" :icon="f.icon" class="pi-chip"
+              >
+                {{ f.label }}
+                <q-tooltip max-width="280px">{{ f.tip }}</q-tooltip>
+              </q-chip>
+            </div>
+          </q-card>
+
+          <div class="text-caption text-weight-medium sig-muted q-mt-md q-mb-xs">Cała godzina (niezależnie od wysokości)</div>
+          <q-list dense bordered separator class="rounded-borders">
             <q-item>
+              <q-item-section avatar><q-icon name="umbrella" color="blue-6" /></q-item-section>
               <q-item-section>
-                <q-item-label>Poryw (wys. 10 m AGL)</q-item-label>
-                <q-item-label caption>najsilniejszy podmuch {{ prevHour(slotDetail.time) }}–{{ slotDetail.time }}</q-item-label>
+                <q-item-label>Opad</q-item-label>
+                <q-item-label caption>suma {{ prevHour(slotDetail.time) }}–{{ slotDetail.time }}</q-item-label>
               </q-item-section>
-              <q-item-section side>{{ fmt1(slotDetail.gust) }} m/s</q-item-section>
+              <q-item-section side>{{ fmt1(slotDetail.pr) }} mm</q-item-section>
             </q-item>
-            <q-item><q-item-section><q-item-label>Opad</q-item-label><q-item-label caption>suma {{ prevHour(slotDetail.time) }}–{{ slotDetail.time }}</q-item-label></q-item-section><q-item-section side>{{ fmt1(slotDetail.pr) }} mm</q-item-section></q-item>
             <q-item>
+              <q-item-section avatar><q-icon name="visibility" color="blue-grey-6" /></q-item-section>
               <q-item-section>Widzialność</q-item-section>
               <q-item-section side>{{ slotDetail.vis != null ? fmtVis(slotDetail.vis) + (slotDetail.vis < 1000 ? ' — mgła' : '') : '—' }}</q-item-section>
             </q-item>
             <q-item>
-              <q-item-section>Podstawa chmur (szac.)</q-item-section>
-              <q-item-section side>{{ slotDetail.cloudBase != null ? `~${slotDetail.cloudBase} m AGL` : 'brak niskich chmur' }}</q-item-section>
+              <q-item-section avatar><q-icon :name="wxIcon(slotDetail)" :color="wxIconColor(slotDetail)" /></q-item-section>
+              <q-item-section>Warunki</q-item-section>
+              <q-item-section side>{{ wxDesc(slotDetail.code) }}</q-item-section>
             </q-item>
-            <q-item><q-item-section>Warunki</q-item-section><q-item-section side>{{ wxDesc(slotDetail.code) }}</q-item-section></q-item>
           </q-list>
         </q-card-section>
       </q-card>
@@ -1177,6 +1291,7 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
       lapse,
       tempLayer: tl ? `${tl.lo}–${tl.hi}` : '',
       shearMax,
+      turnMax,
       shearLayer: wl ? `${wl.lo}–${wl.hi}` : '',
       neighbourMax,
       flags,
@@ -1376,6 +1491,29 @@ function stepHour (dir) {
   const k = list.indexOf(profileHour.value) + dir
   profileHour.value = k < 0 ? null : list[Math.min(k, list.length - 1)]
 }
+// Szczegóły okna godziny: wybrana wysokość (domyślnie 10 m, zapamiętywana między otwarciami)
+const detailHeight = ref(10)
+const detailSel = computed(() => {
+  const d = slotDetail.value
+  const r = result.value
+  if (!d || !r) return null
+  const zi = Math.max(0, DISPLAY_HEIGHTS.indexOf(detailHeight.value))
+  const z = DISPLAY_HEIGHTS[zi]
+  const p = r.profileByHour?.[d.time]?.[zi]
+  if (!p) return null
+  const cell = d.cells[zi]
+  const ws10 = d.cells[0].s
+  // Nadwyżka porywu nad wiatrem średnim na 10 m (dane modelu). Na wyższych poziomach
+  // poryw = wiatr na wysokości + ta nadwyżka (turbulencja w warstwie przyziemnej ~stała z wysokością).
+  const gustExcess = d.gust != null && ws10 != null ? Math.max(0, d.gust - ws10) : null
+  const gustModel = zi === 0
+  const gust = cell.s == null ? null : gustModel ? d.gust : gustExcess != null ? cell.s + gustExcess : null
+  const gustState = gust == null ? 'none' : gust > r.tierGust ? 'over' : gust > r.tierGust * 0.8 ? 'near' : 'ok'
+  const inCloud = d.cloudBase != null && z >= d.cloudBase
+  const icing = FREEZING_PRECIP.includes(d.code) || (cell.t != null && cell.t <= ICING_TEMP && (inCloud || d.pr > 0))
+  return { z, p, cell, gust, gustModel, gustExcess, gustState, inCloud, icing }
+})
+
 function showHourProfile (time) {
   profileHour.value = time
   slotDetail.value = null
@@ -1721,6 +1859,22 @@ function buildAdvice ({ temp2, vis, precip, gustMax, profile, thunder, cape, tie
 }
 .detail-table .tr-interp td {
   font-style: italic;
+}
+.detail-table tbody tr {
+  transition: background-color 120ms ease;
+}
+.detail-table tbody tr.tr-active td:not(.q-no):not(.q-warn) {
+  background: rgba(25, 118, 210, 0.12);
+}
+.detail-table tbody tr.tr-active td {
+  font-weight: 700;
+}
+.detail-table tbody tr.tr-active td:first-child {
+  box-shadow: inset 4px 0 0 var(--q-primary);
+}
+.height-detail {
+  border-radius: 10px;
+  border-color: var(--q-primary);
 }
 .hour-select {
   min-width: 170px;
