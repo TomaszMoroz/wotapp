@@ -154,7 +154,7 @@
             <li><b>Gradient temperatury</b> w <b>°C/100 m</b>. Atmosfera standardowa: −0,65 °C/100 m. Wzrost temperatury w warstwie o ≥ 0,3 °C = <b>inwersja</b> (cieplej wyżej): stabilna warstwa, ryzyko mgły, smogu i nagłej zmiany wiatru na jej granicy.</li>
             <li><b>Uskok wiatru</b> — największa w oknie zmiana wektora wiatru w warstwie między sąsiednimi natywnymi poziomami modelu, w <b>m/s</b>. ≥ {{ SHEAR_WARN }} m/s = umiarkowany, ≥ {{ SHEAR_STRONG }} m/s = silny (progi praktyczne dla małych BSP). <b>Skręt</b> = zmiana kierunku w tej warstwie, w stopniach.</li>
             <li><b>Chmury / mgła</b> — szacunek: podstawa chmur ≈ 125 m × (T − Td) przy gruncie (formuła Espy'ego), liczony tylko gdy zachmurzenie niskie ≥ {{ LOW_CLOUD_MIN }}%. Oznacza ryzyko utraty VLOS.</li>
-            <li><b>Oblodzenie</b> — temperatura na wysokości ≤ +1 °C i jednocześnie chmura (szacunek), opad lub marznący opad.</li>
+            <li><b>Oblodzenie</b> — lód osadza się z przechłodzonej wody. <b>Ryzyko</b>: temperatura ≤ +1 °C i chmura (szacunek), mgła, opad lub marznący opad. <b>Możliwe</b>: mróz i wilgotność ≥ {{ RIME_RH }} % (szadź). <b>Niskie</b>: mróz w suchym powietrzu. <b>Brak</b>: temperatura powyżej +1 °C.</li>
             <li><b>Poryw</b> — najsilniejszy krótki (kilkusekundowy) podmuch w ciągu <b>poprzedzającej godziny</b>, w m/s. Modele liczą go <b>tylko na wysokości 10 m nad gruntem</b>. Wyżej porywy są zwykle silniejsze — nie są szacowane.</li>
             <li><b>Krok czasowy</b> — dane są <b>godzinowe</b>. Wiatr i temperatura = wartość o pełnej godzinie; poryw i opad = maksimum/suma z godziny poprzedzającej. Modele obejmujące Polskę nie podają danych 10–20-minutowych (dane 15-min są liczone tylko dla Francji i Niemiec).</li>
           </ul>
@@ -356,20 +356,26 @@
 
       <!-- Kluczowe parametry -->
       <div class="text-subtitle1 text-weight-bold q-mb-xs">Parametry przy gruncie i ogólne</div>
-      <div class="row q-col-gutter-sm q-mb-md">
-        <div v-for="s in result.stats" :key="s.label" class="col-6 col-sm-4 col-md-3">
-          <q-card flat bordered class="soft-card stat-card full-height">
-            <q-card-section class="q-pa-sm row no-wrap items-center">
-              <q-icon :name="s.icon" size="22px" color="primary" class="q-mr-sm" />
-              <div>
-                <div class="text-caption sig-muted">{{ s.label }}</div>
-                <div class="text-subtitle2 text-weight-bold">{{ s.value }}</div>
-                <div v-if="s.note" class="stat-note">{{ s.note }}</div>
-                <div v-if="s.src" class="stat-src sig-muted">źródło: {{ s.src }}</div>
-              </div>
-            </q-card-section>
-          </q-card>
-        </div>
+      <div class="stat-grid q-mb-md">
+        <q-card v-for="s in result.stats" :key="s.label" flat bordered class="soft-card stat-card">
+          <div class="stat-head">
+            <q-icon :name="s.icon" size="18px" color="primary" />
+            <span class="stat-label">{{ s.label }}</span>
+            <q-btn
+              v-if="s.note" flat round dense size="xs" icon="info" color="primary" class="stat-info"
+              :aria-label="`Wyjaśnienie: ${s.label}`"
+            >
+              <q-popup-proxy :breakpoint="600">
+                <q-banner dense class="stat-note-pop">
+                  <div class="text-weight-bold q-mb-xs">{{ s.label }}</div>
+                  {{ s.note }}
+                </q-banner>
+              </q-popup-proxy>
+            </q-btn>
+          </div>
+          <div class="stat-value">{{ s.value }}</div>
+          <div class="stat-src sig-muted">{{ s.src || '' }}</div>
+        </q-card>
       </div>
 
       <!-- Rady praktyczne -->
@@ -533,13 +539,13 @@
                 </q-item-section>
               </q-item>
               <q-item>
-                <q-item-section avatar><q-icon name="ac_unit" :color="detailSel.icing ? 'negative' : 'blue-grey-6'" /></q-item-section>
+                <q-item-section avatar><q-icon name="ac_unit" :color="detailSel.icing.color" /></q-item-section>
                 <q-item-section>
                   <q-item-label>Oblodzenie</q-item-label>
-                  <q-item-label caption>temperatura ≤ +1 °C przy chmurze lub opadzie</q-item-label>
+                  <q-item-label caption>{{ detailSel.icing.why }}</q-item-label>
                 </q-item-section>
                 <q-item-section side>
-                  <q-badge :color="detailSel.icing ? 'negative' : 'positive'" :label="detailSel.icing ? 'ryzyko' : 'brak'" />
+                  <q-badge :color="detailSel.icing.color" :label="detailSel.icing.label" />
                 </q-item-section>
               </q-item>
             </q-list>
@@ -834,6 +840,29 @@ function cloudBaseAt (h, i) {
   return Math.max(0, Math.round(125 * (t - td) / 10) * 10)
 }
 const FREEZING_PRECIP = [56, 57, 66, 67]
+const FOG_CODES = [45, 48]
+const RIME_RH = 90 // % wilgotności przy gruncie, od której przy mrozie możliwa jest szadź
+
+// Oblodzenie śmigieł wymaga przechłodzonej wody (chmura, mgła, opad). Sam mróz w suchym
+// powietrzu lodu nie osadza — dlatego rozróżniamy 4 poziomy zamiast „jest / brak”.
+function icingLevel ({ t, inCloud, pr, code, vis, rh }) {
+  if (FREEZING_PRECIP.includes(code)) {
+    return { level: 'risk', label: 'ryzyko', color: 'negative', why: 'marznący opad — lód osadza się na każdej powierzchni' }
+  }
+  if (t == null) return { level: 'unknown', label: 'brak danych', color: 'grey-6', why: 'brak temperatury dla tej wysokości' }
+  if (t > ICING_TEMP) {
+    return { level: 'none', label: 'brak', color: 'positive', why: `temperatura ${fmt1(t)} °C — powyżej +${ICING_TEMP} °C` }
+  }
+  const fog = FOG_CODES.includes(code) || (vis != null && vis < 1000)
+  const sources = [inCloud && 'chmura (szacunek)', pr > 0 && 'opad', fog && 'mgła'].filter(Boolean)
+  if (sources.length) {
+    return { level: 'risk', label: 'ryzyko', color: 'negative', why: `${fmt1(t)} °C + ${sources.join(', ')} — przechłodzone krople osadzają lód na śmigłach` }
+  }
+  if (rh != null && rh >= RIME_RH) {
+    return { level: 'possible', label: 'możliwe', color: 'warning', why: `${fmt1(t)} °C i wilgotność ${Math.round(rh)} % — możliwa szadź; kontroluj śmigła po locie` }
+  }
+  return { level: 'low', label: 'niskie', color: 'blue-grey-6', why: `mróz (${fmt1(t)} °C), ale bez chmur, mgły i opadu — lód nie ma się z czego osadzić` }
+}
 
 // ---------- Oznaczenia UI ----------
 const stateColor = s => ({ over: 'negative', near: 'warning', ok: 'positive', none: 'grey-6' }[s] || 'grey-6')
@@ -1122,7 +1151,8 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
       pr: h.precipitation?.[i] ?? 0,
       code: h.weather_code?.[i] ?? null,
       vis: visAt(i),
-      cloudBase: cloudBaseAt(h, i)
+      cloudBase: cloudBaseAt(h, i),
+      rh: h.relative_humidity_2m?.[i] ?? null
     }
   })
 
@@ -1182,12 +1212,13 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     // Chmura (szacunek) i oblodzenie
     const cloudTimes = []
     const icingTimes = []
+    const rimeTimes = []
     rows.forEach((r, k) => {
       const inCloud = r.cloudBase != null && z >= r.cloudBase
       if (inCloud) cloudTimes.push(r.time)
-      const t = cells[k].t
-      const freezingPrecip = FREEZING_PRECIP.includes(r.code)
-      if (freezingPrecip || (t != null && t <= ICING_TEMP && (inCloud || r.pr > 0))) icingTimes.push(r.time)
+      const ice = icingLevel({ t: cells[k].t, inCloud, pr: r.pr, code: r.code, vis: r.vis, rh: r.rh })
+      if (ice.level === 'risk') icingTimes.push(r.time)
+      else if (ice.level === 'possible') rimeTimes.push(r.time)
     })
 
     const flags = []
@@ -1197,7 +1228,16 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
         color: 'negative',
         icon: 'ac_unit',
         label: `oblodzenie ${span(icingTimes)}`,
-        tip: `Temperatura na ${z} m ≤ +${ICING_TEMP} °C przy chmurze/opadzie — ryzyko oblodzenia śmigieł i utraty ciągu.`
+        tip: `Temperatura na ${z} m ≤ +${ICING_TEMP} °C przy chmurze, mgle lub opadzie — ryzyko oblodzenia śmigieł i utraty ciągu.`
+      })
+    }
+    if (rimeTimes.length) {
+      flags.push({
+        key: 'rime',
+        color: 'warning',
+        icon: 'ac_unit',
+        label: `możliwa szadź ${span(rimeTimes)}`,
+        tip: `Mróz i wilgotność przy gruncie ≥ ${RIME_RH} % — możliwy osad szadzi na śmigłach. Kontroluj śmigła po locie.`
       })
     }
     if (cloudTimes.length) {
@@ -1288,6 +1328,7 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
       neighbourMax,
       flags,
       icingTimes,
+      rimeTimes,
       cloudTimes,
       overTimes,
       state
@@ -1369,6 +1410,8 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
   }
   const near = profile.filter(p => p.state === 'near')
   if (near.length) caution.push(`wiatr blisko limitu na ${near.map(p => `${p.height} m (${fmt1(p.max)} m/s)`).join(', ')}`)
+  const rimeRows = profile.filter(p => p.rimeTimes.length && !p.icingTimes.length)
+  if (rimeRows.length) caution.push(`możliwa szadź (mróz, wilgotność ≥ ${RIME_RH} %) na ${rimeRows.map(p => p.height + ' m').join(', ')}`)
   const shearRows = profile.filter(p => p.flags.some(f => f.key === 'shear'))
   if (shearRows.length) {
     const worst = shearRows.reduce((a, b) => (b.shearMax > a.shearMax ? b : a))
@@ -1446,15 +1489,15 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     tierGust: tier.gust,
     tierSrc: tier.src,
     stats: [
-      { icon: 'device_thermostat', label: 'Temp. 2 m min/maks', value: temp2 ? `${fmt1(temp2.min)} / ${fmt1(temp2.max)} °C` : '—', src: modelSrc },
-      { icon: 'water', label: 'Wilgotność 2 m', value: rh ? `${Math.round(rh.min)}–${Math.round(rh.max)} %` : '—', src: modelSrc },
-      { icon: 'umbrella', label: 'Opady w oknie', value: `${fmt1(precip)} mm`, src: modelSrc },
-      { icon: 'visibility', label: 'Widzialność min', value: vis ? fmtVis(vis.min) : '—', src: visFromModel ? modelSrc : 'Open-Meteo (model domyślny)' },
-      { icon: 'cloud', label: 'Zachmurzenie niskie', value: cloudLow ? `śr. ${Math.round(cloudLow.avg)} %` : '—', src: modelSrc },
-      { icon: 'ac_unit', label: 'Granica mrozu (0 °C)', value: freezeValue, note: freezeNote, src: 'Open-Meteo (model domyślny)' },
+      { icon: 'device_thermostat', label: 'Temp. 2 m', value: temp2 ? `${fmt1(temp2.min)} … ${fmt1(temp2.max)} °C` : '—', src: modelSrc },
+      { icon: 'water', label: 'Wilgotność', value: rh ? `${Math.round(rh.min)}–${Math.round(rh.max)} %` : '—', src: modelSrc, note: rh && temp2 && temp2.min <= ICING_TEMP && rh.max >= RIME_RH ? `Przy mrozie i wilgotności ≥ ${RIME_RH} % możliwy osad szadzi na śmigłach.` : '' },
+      { icon: 'umbrella', label: 'Opady', value: `${fmt1(precip)} mm`, src: modelSrc },
+      { icon: 'visibility', label: 'Widzialność min', value: vis ? fmtVis(vis.min) : '—', src: visFromModel ? modelSrc : 'Open-Meteo' },
+      { icon: 'cloud', label: 'Chmury niskie', value: cloudLow ? `śr. ${Math.round(cloudLow.avg)} %` : '—', src: modelSrc },
+      { icon: 'ac_unit', label: 'Granica 0 °C', value: freezeValue, note: freezeNote, src: 'Open-Meteo' },
       { icon: 'bolt', label: 'CAPE maks', value: cape ? `${Math.round(cape.max)} J/kg` : '—', src: modelSrc },
       { icon: 'satellite_alt', label: 'Kp maks', value: kpMax != null ? fmt1(kpMax) + kpSuffix : '—', src: 'NOAA SWPC' },
-      { icon: 'wb_twilight', label: 'Wschód / zachód', value: `${(extras.daily.sunrise?.[0] || '').slice(11) || '—'} / ${(extras.daily.sunset?.[0] || '').slice(11) || '—'}` }
+      { icon: 'wb_twilight', label: 'Wschód / zachód', value: `${(extras.daily.sunrise?.[0] || '').slice(11) || '—'} / ${(extras.daily.sunset?.[0] || '').slice(11) || '—'}`, src: 'Open-Meteo' }
     ],
     advice: buildAdvice({ temp2, vis, precip, gustMax, profile, thunder: thunderTimes.length > 0, cape, tier, freeze, cloudBaseMin })
   }
@@ -1499,7 +1542,7 @@ const detailSel = computed(() => {
   const gust = gustModel ? d.gust : null
   const gustState = gust == null ? 'none' : gust > r.tierGust ? 'over' : gust > r.tierGust * 0.8 ? 'near' : 'ok'
   const inCloud = d.cloudBase != null && z >= d.cloudBase
-  const icing = FREEZING_PRECIP.includes(d.code) || (cell.t != null && cell.t <= ICING_TEMP && (inCloud || d.pr > 0))
+  const icing = icingLevel({ t: cell.t, inCloud, pr: d.pr, code: d.code, vis: d.vis, rh: d.rh })
   return { z, p, cell, gust, gustModel, gustState, inCloud, icing }
 })
 
@@ -1952,6 +1995,54 @@ function buildAdvice ({ temp2, vis, precip, gustMax, profile, thunder, cape, tie
   font-size: 11px;
 }
 
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 8px;
+}
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 8px 10px;
+}
+.stat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.stat-label,
+.stat-src {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* zapas na lewy wysięg glifów (A, O), inaczej overflow je przycina */
+  padding-left: 2px;
+  margin-left: -2px;
+}
+.stat-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--app-text-muted, #617080);
+}
+.stat-info {
+  margin: -4px -4px -4px 0;
+}
+.stat-value {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 4px 0 2px;
+  overflow-wrap: anywhere;
+}
+.stat-note-pop {
+  max-width: 300px;
+  font-size: 13px;
+}
 .stat-note {
   font-size: 11px;
   line-height: 1.3;
