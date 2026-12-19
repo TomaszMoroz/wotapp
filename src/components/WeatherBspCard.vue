@@ -99,6 +99,9 @@
               poziomy natywne: {{ result.model.wind.join(', ') }} m
             </q-chip>
           </div>
+          <div v-if="result.compareNames.length" class="text-caption sig-muted q-mt-xs">
+            <q-icon name="compare_arrows" size="14px" /> Porównanie przy wysokościach (wartości natywne): {{ result.compareNames.join(', ') }}
+          </div>
           <div v-if="result.modelNote" class="text-caption sig-muted q-mt-xs">{{ result.modelNote }}</div>
         </q-card-section>
       </q-card>
@@ -155,6 +158,7 @@
             <li><b>Uskok wiatru</b> — największa w oknie zmiana wektora wiatru w warstwie między sąsiednimi natywnymi poziomami modelu, w <b>m/s</b>. ≥ {{ SHEAR_WARN }} m/s = umiarkowany, ≥ {{ SHEAR_STRONG }} m/s = silny (progi praktyczne dla małych BSP). <b>Skręt</b> = zmiana kierunku w tej warstwie, w stopniach.</li>
             <li><b>Chmury / mgła</b> — szacunek: podstawa chmur ≈ 125 m × (T − Td) przy gruncie (formuła Espy'ego), liczony tylko gdy zachmurzenie niskie ≥ {{ LOW_CLOUD_MIN }}%. Oznacza ryzyko utraty VLOS.</li>
             <li><b>Oblodzenie</b> — lód osadza się z przechłodzonej wody. <b>Ryzyko</b>: temperatura ≤ +1 °C i chmura (szacunek), mgła, opad lub marznący opad. <b>Możliwe</b>: mróz i wilgotność ≥ {{ RIME_RH }} % (szadź). <b>Niskie</b>: mróz w suchym powietrzu. <b>Brak</b>: temperatura powyżej +1 °C.</li>
+            <li><b>Porównanie modeli</b> — przy każdej wysokości wartości wiatru z modeli, które liczą ją <b>natywnie</b> (ARPEGE, HARMONIE, ICON, GEM). Modeli nie sklejamy w jeden profil, bo różnią się między sobą średnio o 1–2 m/s. <b>Rozrzut</b> = różnica między najsilniejszym a najsłabszym modelem; ≥ {{ SPREAD_WARN }} m/s oznacza niepewną prognozę. Ocena limitu (procent, kolor) bierze <b>najwyższą</b> wartość z wybranego modelu i porównania.</li>
             <li><b>Poryw</b> — najsilniejszy krótki (kilkusekundowy) podmuch w ciągu <b>poprzedzającej godziny</b>, w m/s. Modele liczą go <b>tylko na wysokości 10 m nad gruntem</b>. Wyżej porywy są zwykle silniejsze — nie są szacowane.</li>
             <li><b>Krok czasowy</b> — dane są <b>godzinowe</b>. Wiatr i temperatura = wartość o pełnej godzinie; poryw i opad = maksimum/suma z godziny poprzedzającej. Modele obejmujące Polskę nie podają danych 10–20-minutowych (dane 15-min są liczone tylko dla Francji i Niemiec).</li>
           </ul>
@@ -222,6 +226,15 @@
                   <q-tooltip>{{ profileHour ? 'Gradient' : 'Średni gradient' }} temperatury w warstwie {{ row.tempLayer }} m. Wartość dodatnia = cieplej wyżej (inwersja).</q-tooltip>
                 </span>
               </div>
+              <div v-if="row.cmpModels.length" class="pi-models">
+                <span class="sig-muted">Modele{{ profileHour ? '' : ' (maks.)' }}:</span>
+                <span
+                  v-for="m in row.cmpModels" :key="m.name" class="pi-model"
+                  :class="{ 'pi-model--top': row.cmpModels.length > 1 && m.name === row.effModel }"
+                >{{ m.name }} <b>{{ fmt1(m.max) }}</b></span>
+                <span v-if="row.spreadMax != null && row.cmpModels.length > 1" class="sig-muted text-no-wrap">· rozrzut {{ fmt1(row.spreadMax) }} m/s</span>
+              </div>
+              <div v-else class="pi-models sig-muted">Żaden model nie liczy {{ row.height }} m natywnie — tylko interpolacja.</div>
               <div v-if="row.src.kind === 'interp'" class="pi-neighbours sig-muted">
                 Poziomy modelu{{ profileHour ? '' : ' (maks.)' }}:
                 <span class="text-no-wrap">{{ row.src.lo }} m → {{ fmt1(row.neighbourMax.lo) }} m/s</span>,
@@ -518,6 +531,24 @@
                 </q-item-section>
                 <q-item-section side class="text-weight-bold">{{ fmt1(detailSel.p.tempAvg) }} °C</q-item-section>
               </q-item>
+              <q-item>
+                <q-item-section avatar><q-icon name="compare_arrows" color="primary" /></q-item-section>
+                <q-item-section>
+                  <q-item-label>Porównanie modeli</q-item-label>
+                  <q-item-label caption>
+                    <template v-if="detailSel.p.cmpModels.length">
+                      <span
+                        v-for="m in detailSel.p.cmpModels" :key="m.name" class="pi-model q-mr-xs"
+                        :class="{ 'pi-model--top': detailSel.p.cmpModels.length > 1 && m.name === detailSel.p.effModel }"
+                      >{{ m.name }} <b>{{ fmt1(m.max) }}</b></span>
+                    </template>
+                    <template v-else>żaden model nie liczy tej wysokości natywnie</template>
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section v-if="detailSel.p.spreadMax != null && detailSel.p.cmpModels.length > 1" side>
+                  <q-badge :color="detailSel.p.spreadMax >= SPREAD_WARN ? 'warning' : 'blue-grey-5'" :label="`rozrzut ${fmt1(detailSel.p.spreadMax)}`" />
+                </q-item-section>
+              </q-item>
               <q-item v-if="detailSel.p.shearMax != null">
                 <q-item-section avatar><q-icon name="swap_vert" color="blue-grey-6" /></q-item-section>
                 <q-item-section>
@@ -622,13 +653,15 @@
 import { ref, computed, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import axios from 'axios'
-import * as mgrs from 'mgrs'
 import JsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { robotoRegularB64, robotoBoldB64 } from 'src/assets/fonts/roboto-pdf'
 
 const props = defineProps({
-  location: { type: String, required: true },
+  // Punkt wybrany w LocationSearch: { lat, lon, label, source }
+  point: { type: Object, default: null },
+  // Funkcja rodzica: wyszukuje punkt z wpisanego tekstu, gdy nie został jeszcze wybrany
+  ensurePoint: { type: Function, default: null },
   date: { type: String, required: true }
 })
 
@@ -684,6 +717,7 @@ const MODELS = {
   harmonie: {
     id: 'dmi_harmonie_arome_europe',
     name: 'HARMONIE-AROME',
+    short: 'HARMONIE',
     provider: 'DMI',
     grid: '2 km',
     range: '~2,5 dnia',
@@ -694,6 +728,7 @@ const MODELS = {
   arpege: {
     id: 'meteofrance_arpege_europe',
     name: 'ARPEGE Europe',
+    short: 'ARPEGE',
     provider: 'Météo-France',
     grid: '~11 km',
     range: '~4 dni',
@@ -703,13 +738,31 @@ const MODELS = {
   icon: {
     id: 'icon_seamless',
     name: 'ICON',
+    short: 'ICON',
     provider: 'DWD',
     grid: '6,5 km (ICON-EU), dalej 13 km',
     range: '~7 dni',
     wind: [10, 80, 120, 180],
     temp: [2, 80, 120, 180]
+  },
+  // GEM (Kanada) — tylko do porównania: natywny wiatr na 40/80/120 m, których brakuje w ARPEGE/HARMONIE
+  gem: {
+    id: 'gem_seamless',
+    name: 'GEM',
+    short: 'GEM',
+    provider: 'ECCC (Kanada)',
+    grid: '~15 km',
+    range: '~10 dni',
+    wind: [10, 40, 80, 120],
+    temp: [2, 40, 80, 120]
   }
 }
+// Porównanie modeli przy wysokościach: tylko wartości NATYWNE każdego modelu (bez interpolacji).
+// Modeli nie sklejamy w jeden profil — różnią się systematycznie o 1–2 m/s (test 12.2026:
+// śr. |Δ| 1,4–1,8 m/s vs błąd interpolacji 0,3–0,4 m/s); pokazujemy je obok siebie, a ocena
+// limitu bierze najwyższą wartość (ostrożnie).
+const COMPARE_KEYS = ['arpege', 'harmonie', 'icon', 'gem']
+const SPREAD_WARN = 3 // m/s — duży rozrzut między modelami = niepewna prognoza
 // Wybór użytkownika = model preferowany; gdy nie obejmuje całego okna, kolejne z łańcucha.
 const MODEL_CHOICES = [
   {
@@ -905,31 +958,6 @@ const droneTier = computed(() => {
   return { label: 'C3/C4 <25 kg', wind: 12, gust: 14.4, src }
 })
 
-const MGRS_RE = /^\d{1,2}[A-Z]{3}\d*$/i
-
-async function resolvePoint (raw) {
-  const compact = raw.trim().replace(/\s+/g, '')
-  if (MGRS_RE.test(compact)) {
-    try {
-      const [lon, lat] = mgrs.toPoint(compact.toUpperCase())
-      return { lat, lon, label: 'MGRS ' + raw.trim().toUpperCase() }
-    } catch {
-      throw new Error('Nieprawidłowe koordynaty MGRS (strefa, litery lub parzysta liczba cyfr)')
-    }
-  }
-  const geo = await axios.get('https://geocoding-api.open-meteo.com/v1/search', {
-    params: { name: raw.trim(), count: 10, language: 'pl', format: 'json' }
-  })
-  const hits = geo.data?.results || []
-  const hit = hits.find(h => h.country_code === 'PL') || hits[0]
-  if (!hit) throw new Error('Nie znaleziono lokalizacji')
-  return {
-    lat: hit.latitude,
-    lon: hit.longitude,
-    label: [hit.name, hit.admin1, hit.country].filter(Boolean).join(', ')
-  }
-}
-
 // Kody WMO weather_code -> opis PL
 const WX_DESC = {
   0: 'bezchmurnie',
@@ -1034,6 +1062,31 @@ async function fetchProfile (model, pt) {
   return complete ? { data, h, idx } : null
 }
 
+async function fetchCompareModel (key, pt) {
+  const m = MODELS[key]
+  const levels = m.wind.filter(z => DISPLAY_HEIGHTS.includes(z))
+  const { data } = await axios.get('https://api.open-meteo.com/v1/forecast', {
+    params: {
+      latitude: pt.lat,
+      longitude: pt.lon,
+      hourly: levels.map(z => `wind_speed_${z}m`).join(','),
+      models: m.id,
+      wind_speed_unit: 'ms',
+      timezone: 'Europe/Warsaw',
+      start_date: props.date,
+      end_date: props.date
+    },
+    timeout: 20000
+  })
+  const h = data.hourly || {}
+  return { key, name: m.short, levels, h, byTime: new Map((h.time || []).map((t, i) => [t, i])) }
+}
+
+async function fetchCompare (pt) {
+  const settled = await Promise.allSettled(COMPARE_KEYS.map(k => fetchCompareModel(k, pt)))
+  return settled.filter(x => x.status === 'fulfilled').map(x => x.value)
+}
+
 async function fetchSurfaceExtras (pt) {
   // Widzialność i poziom zamarzania — ARPEGE ich nie udostępnia, więc bierzemy
   // z domyślnego zestawu Open-Meteo (oznaczone w UI jako inne źródło).
@@ -1075,20 +1128,20 @@ async function fetchKp () {
 }
 
 async function assess () {
-  if (!props.location?.trim()) {
-    $q.notify({ type: 'negative', message: 'Podaj lokalizację lub koordynaty MGRS.' })
-    return
-  }
   if (hourTo.value <= hourFrom.value) {
     $q.notify({ type: 'negative', message: 'Godzina „do” musi być późniejsza niż „od”.' })
+    return
+  }
+  const pt = props.point || (props.ensurePoint ? await props.ensurePoint() : null)
+  if (!pt) {
+    if (!props.ensurePoint) $q.notify({ type: 'negative', message: 'Podaj lokalizację: adres, współrzędne, MGRS albo użyj GPS.' })
     return
   }
   loading.value = true
   result.value = null
   profileHour.value = null
   try {
-    const pt = await resolvePoint(props.location)
-    const [extras, kp] = await Promise.all([fetchSurfaceExtras(pt), fetchKp()])
+    const [extras, kp, compareAll] = await Promise.all([fetchSurfaceExtras(pt), fetchKp(), fetchCompare(pt)])
 
     let model = null
     let prof = null
@@ -1113,7 +1166,7 @@ async function assess () {
       ? `${skipped.join(', ')} nie obejmuje całego wybranego okna (zasięg ${skipped.map(n => Object.values(MODELS).find(m => m.name === n).range).join(', ')}) — użyto modelu ${model.name}.`
       : ''
 
-    result.value = buildResult({ pt, model, prof, extras, kp, modelNote })
+    result.value = buildResult({ pt, model, prof, extras, kp, modelNote, compareAll })
     lastUpdate.value = new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   } catch (e) {
     console.error(e)
@@ -1123,7 +1176,7 @@ async function assess () {
   }
 }
 
-function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
+function buildResult ({ pt, model, prof, extras, kp, modelNote, compareAll = [] }) {
   const { data, h, idx } = prof
   const tier = droneTier.value
   const hhmm = i => h.time[i].slice(11, 16)
@@ -1144,7 +1197,15 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
       time: hhmm(i),
       cells: DISPLAY_HEIGHTS.map((z, zi) => {
         const w = windAt(h, i, model, z)
-        return { z, s: w?.s ?? null, d: w?.d ?? null, t: tempAt(h, i, model, z), src: srcByHeight[zi], cls: cellCls(w?.s) }
+        const cmp = compareAll
+          .filter(c => c.levels.includes(z))
+          .map(c => {
+            const j = c.byTime.get(h.time[i])
+            const v = j != null ? c.h[`wind_speed_${z}m`]?.[j] : null
+            return v != null ? { name: c.name, s: v } : null
+          })
+          .filter(Boolean)
+        return { z, s: w?.s ?? null, d: w?.d ?? null, t: tempAt(h, i, model, z), src: srcByHeight[zi], cls: cellCls(w?.s), cmp }
       }),
       gust,
       gustCls: gust == null ? '' : gust > tier.gust ? 'q-no' : gust > tier.gust * 0.8 ? 'q-warn' : '',
@@ -1294,7 +1355,55 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
         }
       : null
 
-    let state = !ws ? 'none' : ws.max > tier.wind ? 'over' : ws.max > tier.wind * 0.8 ? 'near' : 'ok'
+    // Porównanie modeli (wartości natywne) — maksimum na model w wybranych godzinach
+    const cmpByModel = new Map()
+    let spreadMax = null
+    let spreadTime = ''
+    cells.forEach(c => {
+      c.cmp.forEach(v => {
+        if (!cmpByModel.has(v.name) || v.s > cmpByModel.get(v.name)) cmpByModel.set(v.name, v.s)
+      })
+      if (c.cmp.length > 1) {
+        const vals = c.cmp.map(v => v.s)
+        const sp = Math.max(...vals) - Math.min(...vals)
+        if (spreadMax == null || sp > spreadMax) {
+          spreadMax = sp
+          spreadTime = c.time
+        }
+      }
+    })
+    const cmpModels = COMPARE_KEYS.map(k => MODELS[k].short)
+      .filter(n => cmpByModel.has(n))
+      .map(n => ({ name: n, max: +cmpByModel.get(n).toFixed(1) }))
+    // Do oceny limitu: najwyższa wartość z wybranego modelu i ze wszystkich modeli natywnych
+    let effMax = ws?.max ?? null
+    let effModel = model.short
+    cmpModels.forEach(m => {
+      if (effMax == null || m.max > effMax) {
+        effMax = m.max
+        effModel = m.name
+      }
+    })
+    if (spreadMax != null && spreadMax >= SPREAD_WARN) {
+      flags.push({
+        key: 'spread',
+        color: 'warning',
+        icon: 'compare_arrows',
+        label: `rozrzut modeli ${fmt1(spreadMax)} m/s`,
+        tip: `Modele różnią się na ${z} m o ${fmt1(spreadMax)} m/s (${spreadTime}) — prognoza niepewna, licz się z silniejszym wiatrem.`
+      })
+    }
+    if (effMax != null && ws && effMax > ws.max + 0.05) {
+      flags.push({
+        key: 'cmp',
+        color: effMax > tier.wind ? 'negative' : 'warning',
+        icon: 'trending_up',
+        label: `${effModel}: ${fmt1(effMax)} m/s`,
+        tip: `Model ${effModel} liczy na ${z} m silniejszy wiatr (${fmt1(effMax)} m/s) niż ${model.name} (${fmt1(ws.max)} m/s). Ocena limitu bierze najwyższą wartość.`
+      })
+    }
+
+    let state = effMax == null ? 'none' : effMax > tier.wind ? 'over' : effMax > tier.wind * 0.8 ? 'near' : 'ok'
     // Zabezpieczenie: wartość interpolowana bywa niedoszacowana (do ~0,7 m/s względem
     // danych modelu) — jeśli wyższy poziom natywny przekracza limit, nie oceniamy „w normie”.
     if (state === 'ok' && neighbourMax?.hi != null && neighbourMax.hi > tier.wind) {
@@ -1307,14 +1416,20 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
         tip: `Wartość ${z} m jest interpolowana, a poziom modelu ${src.hi} m przekracza limit (${fmt1(neighbourMax.hi)} m/s). Traktuj jako blisko limitu.`
       })
     }
-    const overTimes = cells.filter(c => c.s != null && c.s > tier.wind).map(c => c.time)
+    const overTimes = cells
+      .filter(c => Math.max(c.s ?? -1, ...c.cmp.map(v => v.s)) > tier.wind)
+      .map(c => c.time)
     return {
       height: z,
       src,
       avg: ws?.avg ?? null,
       max: ws?.max ?? null,
       maxTime: maxCell?.time ?? '',
-      pct: ws ? Math.round(ws.max / tier.wind * 100) : 0,
+      pct: effMax != null ? Math.round(effMax / tier.wind * 100) : 0,
+      effMax,
+      effModel,
+      cmpModels,
+      spreadMax,
       dir: md ? dirName(md.dir) : '—',
       dirDeg: md ? Math.round(md.dir) : null,
       tempAvg: ts?.avg ?? null,
@@ -1403,13 +1518,15 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
   const blocking = profile.filter(p => p.state === 'over' || p.icingTimes.length || p.cloudTimes.length)
   for (const p of blocking) {
     const why = []
-    if (p.state === 'over') why.push(`wiatr maks. ${fmt1(p.max)} m/s > ${fmt1(tier.wind)} m/s (${span(p.overTimes)})`)
+    if (p.state === 'over') why.push(`wiatr maks. ${fmt1(p.effMax)} m/s${p.effModel !== model.short ? ` (${p.effModel})` : ''} > ${fmt1(tier.wind)} m/s (${span(p.overTimes)})`)
     if (p.icingTimes.length) why.push(`oblodzenie (${span(p.icingTimes)})`)
     if (p.cloudTimes.length) why.push(`możliwa chmura (${span(p.cloudTimes)})`)
     noGo.push({ height: true, text: `${p.height} m AGL: ${why.join(', ')}` })
   }
   const near = profile.filter(p => p.state === 'near')
-  if (near.length) caution.push(`wiatr blisko limitu na ${near.map(p => `${p.height} m (${fmt1(p.max)} m/s)`).join(', ')}`)
+  if (near.length) caution.push(`wiatr blisko limitu na ${near.map(p => `${p.height} m (${fmt1(p.effMax ?? p.max)} m/s${p.effModel !== model.short ? `, ${p.effModel}` : ''})`).join(', ')}`)
+  const spreadRows = profile.filter(p => p.spreadMax != null && p.spreadMax >= SPREAD_WARN)
+  if (spreadRows.length) caution.push(`duży rozrzut modeli (do ${fmt1(Math.max(...spreadRows.map(p => p.spreadMax)))} m/s) na ${spreadRows.map(p => p.height + ' m').join(', ')} — prognoza niepewna`)
   const rimeRows = profile.filter(p => p.rimeTimes.length && !p.icingTimes.length)
   if (rimeRows.length) caution.push(`możliwa szadź (mróz, wilgotność ≥ ${RIME_RH} %) na ${rimeRows.map(p => p.height + ' m').join(', ')}`)
   const shearRows = profile.filter(p => p.flags.some(f => f.key === 'shear'))
@@ -1476,6 +1593,7 @@ function buildResult ({ pt, model, prof, extras, kp, modelNote }) {
     elevation: data.elevation,
     model,
     modelNote,
+    compareNames: COMPARE_KEYS.map(k => MODELS[k].short).filter(n => compareAll.some(c => c.name === n)),
     verdict,
     profile,
     profileByHour,
@@ -1665,7 +1783,7 @@ function generatePdf () {
     autoTable(doc, {
       ...tableOpts,
       startY: y,
-      head: [['Wys.', 'Śr.', 'Maks.', 'Skąd', 'Temp. śr.', 'Grad. °C/100 m', 'Źródło', 'Zjawiska', 'Ocena']],
+      head: [['Wys.', 'Śr.', 'Maks.', 'Skąd', 'Temp. śr.', 'Grad. °C/100 m', 'Źródło', 'Modele (maks.)', 'Zjawiska', 'Ocena']],
       body: rows.map(p => [
         `${p.height} m`,
         fmt1(p.avg),
@@ -1674,11 +1792,12 @@ function generatePdf () {
         fmt1(p.tempAvg),
         p.lapse != null ? fmtSigned(p.lapse).replace('−', '-') : '-',
         srcLabel(p.src),
+        p.cmpModels.map(m => `${m.name} ${fmt1(m.max)}`).join('\n') || '-',
         p.flags.map(f => f.label).join(', ') || '-',
         stateLabel(p.state)
       ]),
       didParseCell (d) {
-        if (d.section !== 'body' || d.column.index !== 8) return
+        if (d.section !== 'body' || d.column.index !== 9) return
         const fill = stateFill(rows[d.row.index].state)
         if (fill) {
           d.cell.styles.fillColor = fill
@@ -1867,6 +1986,23 @@ function buildAdvice ({ temp2, vis, precip, gustMax, profile, thunder, cape, tie
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+}
+.pi-models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.pi-model {
+  white-space: nowrap;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--app-surface-2, rgba(0, 0, 0, 0.04));
+}
+.pi-model--top {
+  background: rgba(249, 168, 37, 0.25);
 }
 .pi-neighbours {
   font-size: 12px;

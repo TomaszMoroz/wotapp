@@ -16,13 +16,7 @@
           :dense="$q.screen.xs"
           class="q-mb-md"
         />
-        <q-input
-          v-model="area"
-          label="Lokalizacja lub koordynaty MGRS"
-          hint="np. Kraków albo MGRS: 34U DA, 34U DA 1234 5678, 34UDA1234567890"
-          filled
-          class="q-mb-md"
-        />
+        <LocationSearch ref="locRef" v-model="point" label="Lokalizacja" class="q-mb-md" />
         <q-input
           label="Wybierz datę"
           v-model="dateRange.from"
@@ -60,11 +54,11 @@
         </div>
       </q-card-section>
       <q-card-section v-if="mode === 'bsp'">
-        <WeatherBspCard :location="area" :date="dateRange.from" />
+        <WeatherBspCard :point="point" :ensure-point="ensurePoint" :date="dateRange.from" />
       </q-card-section>
       <q-card-section v-if="mode === 'std' && weatherData">
         <div v-if="weatherData.resolvedAddress" class="text-caption loc-label q-mb-sm">
-          Lokalizacja: {{ weatherData.resolvedAddress }} ({{ weatherData.latitude?.toFixed(4) }}, {{ weatherData.longitude?.toFixed(4) }})
+          Lokalizacja: {{ point?.label || weatherData.resolvedAddress }} ({{ weatherData.latitude?.toFixed(4) }}, {{ weatherData.longitude?.toFixed(4) }})
         </div>
         <q-list bordered class="weather-list q-mb-md">
           <q-item-label header>Prognoza / Historia pogody</q-item-label>
@@ -202,12 +196,15 @@ import { useQuasar, date } from 'quasar'
 import axios from 'axios'
 import BackNav from 'components/BackNav.vue'
 import WeatherBspCard from 'components/WeatherBspCard.vue'
-import * as mgrs from 'mgrs'
+import LocationSearch from 'components/LocationSearch.vue'
 
 const $q = useQuasar()
 const mode = ref('std')
 const today = date.formatDate(Date.now(), 'YYYY-MM-DD')
-const area = ref('')
+// Punkt z LocationSearch: { lat, lon, label, source } — wspólny dla obu trybów
+const point = ref(null)
+const locRef = ref(null)
+const ensurePoint = () => locRef.value?.ensurePoint()
 const weatherData = ref(null)
 const loadingWeather = ref(false)
 const showHourly = ref([])
@@ -227,29 +224,12 @@ watch(mode, m => {
 const VC_API_KEY = 'MWXSN4NYNQBKTY7PWCA5XR5TJ'
 
 const fetchWeatherData = async () => {
-  if (!area.value) {
-    $q.notify({ type: 'negative', message: 'Podaj lokalizację lub koordynaty MGRS.' })
-    return
-  }
+  const pt = point.value || await ensurePoint()
+  if (!pt) return
   loadingWeather.value = true
   try {
-    let query = area.value.trim()
-    // Wpisano MGRS? (np. 34UDA, 34U DA 12 34, 34UDA1234567890 — dowolne spacje,
-    // precyzja 0/2/4/6/8/10 cyfr). Kształt rozpoznajemy luźno, waliduje biblioteka mgrs.
-    const compact = query.replace(/\s+/g, '')
-    if (/^\d{1,2}[A-Z]{3}\d*$/i.test(compact)) {
-      try {
-        const coords = mgrs.toPoint(compact.toUpperCase())
-        query = coords[1] + ',' + coords[0] // lat,lon — Visual Crossing przyjmuje współrzędne w ścieżce
-      } catch (e) {
-        $q.notify({
-          type: 'negative',
-          message: 'Nieprawidłowy MGRS — sprawdź strefę, litery i parzystą liczbę cyfr (0–10).'
-        })
-        loadingWeather.value = false
-        return
-      }
-    }
+    // Visual Crossing przyjmuje współrzędne „lat,lon” w ścieżce — geokodowanie robi LocationSearch
+    const query = `${pt.lat},${pt.lon}`
     const dateStr = dateRange.from
     const url = `https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/${encodeURIComponent(query)}/${dateStr}?unitGroup=metric&key=${VC_API_KEY}&lang=pl&include=hours`
     const response = await axios.get(url)
